@@ -1116,6 +1116,18 @@ export class Stage {
       return
     }
     this.fx.boom(p, n, alt ? 1.05 : 1)
+    // schroeiplek op het dichtstbijzijnde vlak, niet in de lucht
+    for (const d of [
+      [-n[0] * 0.5, -n[1] * 0.5, -n[2] * 0.5],
+      [0, -1.6, 0]
+    ] as V3[]) {
+      const h = this.col.ray(p, d)
+      if (h.t >= 1 || h.inside) continue
+      const at: V3 = [p[0] + d[0] * h.t, p[1] + d[1] * h.t, p[2] + d[2] * h.t],
+        hn: V3 = [h.n[0], h.n[1], h.n[2]]
+      this.fx.decal(at, hn, this.fit(at, hn, 1.9), 1, 14)
+      break
+    }
     const d = Math.hypot(p[0] - this.cam.position.x, p[1] - this.cam.position.y, p[2] - this.cam.position.z)
     this.shake = Math.min(1.6, this.shake + Math.max(0, 1.3 - d / 16))
   }

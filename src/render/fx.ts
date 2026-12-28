@@ -143,8 +143,8 @@ export class Fx {
     this.decal(p, n, w === 3 ? 0.3 : 0.1 + Math.random() * 0.05, 2, 9)
   }
   boom(p: V3, n: V3, big: number) {
-    this.light([p[0] + n[0] * 0.4, p[1] + n[1] * 0.4 + 0.2, p[2] + n[2] * 0.4], [9 * big, 4.2 * big, 1.3 * big], 11, 0.45)
-    this.part(p, [0, 0, 0], 0.13, [1, 0.8, 0.5], 9, 1.2 * big, 3.4 * big, 0, 0)
+    this.light([p[0] + n[0] * 0.4, p[1] + n[1] * 0.4 + 0.2, p[2] + n[2] * 0.4], [5 * big, 2.3 * big, 0.7 * big], 11, 0.4)
+    this.part(p, [0, 0, 0], 0.1, [1, 0.7, 0.35], 3.2, 0.9 * big, 2.4 * big, 0, 0)
     this.many(16 * big, () => {
       const v = this.rnd(4.2)
       this.part(
@@ -180,7 +180,6 @@ export class Fx {
       const v = this.rnd(7)
       this.part(p, [v[0], Math.abs(v[1]) + 3, v[2]], 0.7 + Math.random() * 0.5, [0.03, 0.028, 0.025], 1, 0.05, 0.04, 18, 4)
     })
-    this.decal(p, n, 1.9 * big, 1, 14)
   }
   bleed(p: V3, d: V3, k: number) {
     this.many(9 * k, () => {

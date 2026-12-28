@@ -67,7 +67,7 @@ void main(){
   vec3 dp1=dFdx(vP), dp2=dFdy(vP); vec2 u1=dFdx(vT), u2=dFdy(vT); vec3 p2=cross(dp2,N), p1=cross(N,dp1); vec3 T=p2*u1.x+p1*u2.x, B=p2*u1.y+p1*u2.y; float im=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-12));
   vec2 q=b.xy*2.-1.; vec3 n=normalize(T*im*q.x-B*im*q.y+N*sqrt(max(.05,1.-dot(q,q)))); vec3 v=normalize(cameraPosition-vP);
   vec3 al=a.rgb*uTint.rgb*1.25; float ro=clamp(b.z,.1,1.), me=b.w;
-  if(uBlood>0.){ float s=smoothstep(1.-uBlood*.62,1.-uBlood*.62+.07,ns(vO*9.)*.65+ns(vO*31.)*.35); al=mix(al,vec3(.055,.0025,.002),s); ro=mix(ro,.22,s); me=mix(me,0.,s); }
+  if(uBlood>0.){ float s=smoothstep(1.-uBlood*.55,1.-uBlood*.55+.07,ns(vO*9.)*.65+ns(vO*31.)*.35); al=mix(al,vec3(.055,.0025,.002),s); ro=mix(ro,.22,s); me=mix(me,0.,s); }
   vec3 n2=n*n; vec3 E=n2.x*(n.x>0.?uAmb[0]:uAmb[1])+n2.y*(n.y>0.?uAmb[2]:uAmb[3])+n2.z*(n.z>0.?uAmb[4]:uAmb[5]);
   vec3 W=vec3(.3,.6,.1); vec3 Ld=vec3(dot(uAmb[0]-uAmb[1],W),dot(uAmb[2]-uAmb[3],W),dot(uAmb[4]-uAmb[5],W)); float ll=length(Ld); Ld=ll>1e-4?Ld/ll:vec3(0.,1.,0.);
   float av=dot((uAmb[0]+uAmb[1]+uAmb[2]+uAmb[3]+uAmb[4]+uAmb[5])/6.,W);
@@ -100,9 +100,9 @@ void main(){ float k=(uT-aA.w)/aB.w; if(k<0.||k>=1.||aB.w<=0.){ gl_Position=vec4
 export const BEAM_FS = /* glsl */ `
 precision highp float; uniform float uExp; in vec2 vQ; in vec4 vC; in float vL; out vec4 o; void main(){ float x=abs(vQ.x); float c=pow(1.-x,2.)*.7+smoothstep(.32,.1,x)*1.6; vec3 k=mix(vC.rgb,vec3(1.),smoothstep(.3,.05,x)*.7); o=vec4(k*c*vC.a*uExp*2.6,0.); }`
 export const DECAL_VS = /* glsl */ `
-in vec4 aP, aN, aS; out vec2 vQ; out vec3 vP; out vec4 vS; flat out float vA; uniform float uT; void main(){ float t=uT-aS.y; if(aS.x<=0.||t>aS.z){ gl_Position=vec4(2.,2.,2.,1.); return; } vec3 n=aN.xyz, u=normalize(abs(n.y)>.9?vec3(1.,0.,0.):cross(vec3(0.,1.,0.),n)); u=normalize(u-n*dot(u,n)); vec3 b=cross(n,u); float c=cos(aP.w), s=sin(aP.w); vec2 q=mat2(c,-s,s,c)*position.xy; float g=aS.x*(aS.w<1.?min(1.,.35+t*5.):1.); vP=aP.xyz+(u*q.x+b*q.y)*g+n*.012; vQ=position.xy; vS=vec4(aN.w,aS.w,t,fract(aP.w*7.)); vA=smoothstep(aS.z,aS.z*.7,t); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); gl_Position.z-=.0006*gl_Position.w; }`
+in vec4 aP, aN, aS; out vec2 vQ; out vec3 vP; flat out vec4 vS; flat out float vA; uniform float uT; void main(){ float t=uT-aS.y; if(aS.x<=0.||t>aS.z){ gl_Position=vec4(2.,2.,2.,1.); return; } vec3 n=aN.xyz, u=normalize(abs(n.y)>.9?vec3(1.,0.,0.):cross(vec3(0.,1.,0.),n)); u=normalize(u-n*dot(u,n)); vec3 b=cross(n,u); float c=cos(aP.w), s=sin(aP.w); vec2 q=mat2(c,-s,s,c)*position.xy; float g=aS.x*(aS.w<1.?min(1.,.35+t*5.):1.); vP=aP.xyz+(u*q.x+b*q.y)*g+n*.012; vQ=position.xy; vS=vec4(aN.w,aS.w,t,fract(aP.w*7.)); vA=smoothstep(aS.z,aS.z*.7,t); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); gl_Position.z-=.0006*gl_Position.w; }`
 export const DECAL_FS = /* glsl */ `
-precision highp float; uniform sampler2D tN; uniform float uExp; in vec2 vQ; in vec3 vP; in vec4 vS; flat in float vA; out vec4 o;
+precision highp float; uniform sampler2D tN; uniform float uExp; in vec2 vQ; in vec3 vP; flat in vec4 vS; flat in float vA; out vec4 o;
 void main(){ float r=length(vQ); if(r>1.) discard; float a0=atan(vQ.y,vQ.x); float n=texture(tN,vQ*.35+vS.w).r, m=texture(tN,vec2(a0*.9+vS.w*3.,.3+vS.w)).r;
   if(vS.y<1.){ float e=.30+m*.62; float a=smoothstep(e+.05,e-.03,r+(n-.5)*.35); a=max(a,smoothstep(.72,.80,texture(tN,vQ*1.1+vS.w).r)*(1.-r)); vec3 v=normalize(cameraPosition-vP); float sp=pow(max(0.,1.-abs(dot(v,normalize(vec3(.2,1.,.1))))),3.); o=vec4((vec3(.125,.0045,.0035)*vS.x*(.55+n*.9)+sp*.02*vS.x)*uExp*a,a*.93)*vA; }
   else if(vS.y<2.){ float a=smoothstep(1.,.1,r+(n-.5)*.7)*.8; float g=max(0.,1.-vS.z*1.4)*smoothstep(.45,0.,r); o=vec4(vec3(1.,.25,.03)*g*2.*uExp,a)*vA; }
