@@ -177,7 +177,7 @@ export class Ui {
   feed(by: Player | undefined, o: Player, w: number, me: number) {
     const n = (p: Player) => `<b style="color:${p.id === me ? '#fff' : FACTION[p.team].t}">${p.id === me ? 'Jij' : esc(p.name)}</b>`,
       d = document.createElement('div')
-    const icon = `<i class="wi" style="${mask(w)}"></i>`
+    const icon = w >= 0 ? `<i class="wi" style="${mask(w)}"></i>` : ''
     d.innerHTML =
       w >= 0
         ? (by && by !== o ? n(by) : '') + icon + n(o)
