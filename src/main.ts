@@ -762,9 +762,9 @@ class Game {
     const sp = me ? Math.hypot(me.body.vel[0], me.body.vel[2]) : 0
     if (this.demo || !me) {
       const t = st.time * 0.055
-      eye = [Math.sin(t) * 19 + 2, 6.6 + Math.sin(t * 1.7) * 1.6, Math.cos(t * 1.3) * 13]
-      yaw = Math.atan2(-(6 - eye[0]), -(0 - eye[2]))
-      pitch = -0.16
+      eye = [-5 + Math.sin(t) * 9, 7.5 + Math.sin(t * 1.7) * 0.8, 1 + Math.cos(t * 0.8) * 3.2]
+      yaw = Math.atan2(-(26 - eye[0]), -(Math.sin(t * 0.6) * 6 - 4 - eye[2]))
+      pitch = -0.1
       fov = vf(82)
       st.hurt = st.low = 0
     } else if (me.alive) {

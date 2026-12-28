@@ -134,8 +134,8 @@ export class Stage {
       uLP: { value: this.LP },
       uLC: { value: this.LC },
       uFogA: { value: new V(0.02, 0.028, 0.04) },
-      uFogB: { value: new V(0.42, 0.33, 0.24) },
-      uExp: { value: 1.0 },
+      uFogB: { value: new V(0.27, 0.21, 0.155) },
+      uExp: { value: 1.55 },
       uT: { value: 0 }
     }
     // ---- arena: één materiaal, in stukken geknipt zodat onzichtbare delen niet worden getekend

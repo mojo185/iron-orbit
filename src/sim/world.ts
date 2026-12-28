@@ -55,6 +55,8 @@ export type Player = {
   ping: number
   cmd: Cmd
   hurtT: number
+  /** Laatste aanvaller; krijgt het punt als je daarna uit de arena valt */
+  lastBy: number
   hist: number[]
 }
 export type Proj = { id: number; kind: number; owner: number; pos: V3; vel: V3; t: number; bounces: number; alt: boolean; wep: number }
@@ -143,6 +145,7 @@ export class World {
       ping: 0,
       cmd: emptyCmd(),
       hurtT: 9,
+      lastBy: -1,
       hist: []
     }
     this.players.push(p)
@@ -186,6 +189,7 @@ export class World {
     p.has = WEAPONS.map((_, i) => i === 0)
     p.wep = p.last = 0
     p.cool = 0
+    p.lastBy = -1
     p.charge = 0
     p.hist = []
     p.cmd = { ...p.cmd, yaw: p.yaw, pitch: 0, btn: 0, wep: 0 }
@@ -251,7 +255,7 @@ export class World {
     p.hist.push(this.tick, p.body.pos[0], p.body.pos[1], p.body.pos[2])
     if (p.hist.length > 4 * 24) p.hist.splice(0, 4)
     if (p.body.pos[1] < this.col.data.killY) {
-      this.kill(p, p.id, -1, 'torso', [0, -1, 0], false, [])
+      this.kill(p, p.hurtT < 4 && p.lastBy >= 0 ? p.lastBy : p.id, -1, 'torso', [0, -1, 0], false, [])
       return
     }
     if (c.wep !== p.wep && p.has[c.wep] && p.charge <= 0 && p.cool < 0.55) {
@@ -406,6 +410,7 @@ export class World {
     o.armor -= ab
     o.health -= dmg - ab
     o.hurtT = 0
+    if (by && !self) o.lastBy = by.id
     this.events.push({ e: 'hurt', p: o.id, by: by ? by.id : -1, dmg: Math.round(dmg), at, dir, part })
     if (o.health <= 0) {
       const gib = -o.health > R.gibOverkill || (gibby && o.health < -8 && w === 2)

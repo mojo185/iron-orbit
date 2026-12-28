@@ -177,9 +177,13 @@ export class Ui {
   feed(by: Player | undefined, o: Player, w: number, me: number) {
     const n = (p: Player) => `<b style="color:${p.id === me ? '#fff' : FACTION[p.team].t}">${p.id === me ? 'Jij' : esc(p.name)}</b>`,
       d = document.createElement('div')
+    const icon = `<i class="wi" style="${mask(w)}"></i>`
     d.innerHTML =
-      (by && by !== o ? n(by) : '') + (w >= 0 ? `<i class="wi" style="${mask(w)}"></i>` : '<span>viel uit de arena</span>') + n(o)
-    if (w < 0) d.innerHTML = n(o) + ' viel uit de arena'
+      w >= 0
+        ? (by && by !== o ? n(by) : '') + icon + n(o)
+        : by && by !== o
+          ? n(by) + ' duwde ' + n(o) + ' eruit'
+          : n(o) + ' viel uit de arena'
     if (o.id === me || by?.id === me) d.className = 'me'
     const f = $('#feed')
     f.append(d)
