@@ -1,0 +1,655 @@
+// De spelwereld: wapens, schade, spullen en score. Kent geen beeld, geluid of netwerk; meldt alles via events
+import R from './rules.json' with { type: 'json' }
+import { type V3, Rng, add, sub, mul, mad, dot, len, dist, norm, cross, clamp, dirOf } from './math.ts'
+import { Collider, newHit, type LevelData } from './collide.ts'
+import { BTN, type Body, type Cmd, HULL, move, newBody } from './move.ts'
+export { R as RULES }
+export type Part = 'head' | 'torso' | 'armL' | 'armR' | 'legL' | 'legR'
+export const PARTS: Part[] = ['head', 'torso', 'armL', 'armR', 'legL', 'legR']
+export type Fire = {
+  kind: string
+  damage: number
+  interval: number
+  spread?: number
+  pellets?: number
+  knock?: number
+  proj?: string
+  speed?: number
+  radius?: number
+  splash?: number
+  charge?: number
+  bounces?: number
+  hover?: number
+  life?: number
+  wall?: number
+}
+export type Weapon = { id: string; name: string; color: string; ammo: number; maxAmmo: number; range: number; fire: Fire; alt: Fire }
+export const WEAPONS = R.weapons as unknown as Weapon[]
+export const PROJ = ['orb', 'disc', 'rocket', 'mine']
+export type Player = {
+  id: number
+  name: string
+  team: number
+  bot: number
+  body: Body
+  yaw: number
+  pitch: number
+  health: number
+  armor: number
+  alive: boolean
+  respawn: number
+  protect: number
+  ammo: number[]
+  has: boolean[]
+  wep: number
+  last: number
+  cool: number
+  charge: number
+  fireHeld: boolean
+  altHeld: boolean
+  score: number
+  deaths: number
+  streak: number
+  multi: number
+  multiT: number
+  ping: number
+  cmd: Cmd
+  hurtT: number
+  hist: number[]
+}
+export type Proj = { id: number; kind: number; owner: number; pos: V3; vel: V3; t: number; bounces: number; alt: boolean; wep: number }
+export type Item = { t: string; p: V3; wait: number }
+export type Ev =
+  | { e: 'shot'; p: number; w: number; alt: boolean; a: V3; ends: { p: V3; n: V3; hit: number }[] }
+  | { e: 'spawnProj'; q: Proj }
+  | { e: 'bounce'; id: number; p: V3; v: V3 }
+  | { e: 'hover'; id: number; p: V3 }
+  | { e: 'boom'; id: number; p: V3; w: number; alt: boolean; n: V3 }
+  | { e: 'hurt'; p: number; by: number; dmg: number; at: V3; dir: V3; part: Part }
+  | { e: 'kill'; p: number; by: number; w: number; part: Part; dir: V3; gib: boolean; parts: Part[]; at: V3 }
+  | { e: 'spawn'; p: number; at: V3; yaw: number }
+  | { e: 'item'; i: number; p: number }
+  | { e: 'itemBack'; i: number }
+  | { e: 'jump' | 'dodge' | 'charge'; p: number }
+  | { e: 'land'; p: number; v: number }
+  | { e: 'pad'; p: number; i: number }
+  | { e: 'say'; k: string; p: number; n?: number }
+  | { e: 'end'; by: number }
+  | { e: 'start' }
+const h = newHit(),
+  h2 = newHit(),
+  EYE = R.player.eye,
+  G = R.move.gravity
+export const eyeOf = (p: { body: Body }): V3 => [p.body.pos[0], p.body.pos[1] + EYE, p.body.pos[2]]
+export const centerOf = (p: { body: Body }): V3 => [p.body.pos[0], p.body.pos[1] + 1, p.body.pos[2]]
+export const muzzleOf = (p: Player): V3 => {
+  const e = eyeOf(p),
+    r: V3 = [Math.cos(p.yaw), 0, -Math.sin(p.yaw)]
+  return add(mad(e, r, 0.16), [0, -0.14, 0])
+}
+export const emptyCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, btn: 0, wep: 0 })
+export class World {
+  col: Collider
+  time = 0
+  tick = 0
+  players: Player[] = []
+  projs: Proj[] = []
+  items: Item[]
+  events: Ev[] = []
+  rng: Rng
+  nextId = 1
+  ended = 0
+  left: number
+  first = false
+  warned = false
+  mode = R.modes.ffa
+  ghost = false
+  constructor(level: LevelData, seed = 1, minutes?: number, score?: number) {
+    this.col = new Collider(level)
+    this.rng = new Rng(seed)
+    this.mode = { ...R.modes.ffa, minutes: minutes ?? R.modes.ffa.minutes, score: score ?? R.modes.ffa.score }
+    this.left = this.mode.minutes * 60
+    this.items = level.items.map(i => ({ t: i.t, p: [i.p[0], i.p[1], i.p[2]] as V3, wait: 0 }))
+  }
+  addPlayer(name: string, team: number, bot = -1): Player {
+    let id = 0
+    while (this.players.some(p => p.id === id)) id++
+    const p: Player = {
+      id,
+      name,
+      team,
+      bot,
+      body: newBody(),
+      yaw: 0,
+      pitch: 0,
+      health: 0,
+      armor: 0,
+      alive: false,
+      respawn: 0,
+      protect: 0,
+      ammo: WEAPONS.map(() => 0),
+      has: WEAPONS.map(() => false),
+      wep: 0,
+      last: 0,
+      cool: 0,
+      charge: 0,
+      fireHeld: false,
+      altHeld: false,
+      score: 0,
+      deaths: 0,
+      streak: 0,
+      multi: 0,
+      multiT: 0,
+      ping: 0,
+      cmd: emptyCmd(),
+      hurtT: 9,
+      hist: []
+    }
+    this.players.push(p)
+    this.spawn(p)
+    return p
+  }
+  removePlayer(id: number) {
+    this.players = this.players.filter(p => p.id !== id)
+    this.projs = this.projs.filter(q => q.owner !== id)
+  }
+  get(id: number) {
+    return this.players.find(p => p.id === id)
+  }
+  spawn(p: Player) {
+    let best = -1,
+      bs = this.col.data.spawns[0]
+    for (const s of this.col.data.spawns) {
+      let d = 40
+      for (const o of this.players)
+        if (o !== p && o.alive) {
+          let q = Math.hypot(o.body.pos[0] - s[0], o.body.pos[1] - s[1], o.body.pos[2] - s[2])
+          if (q < 2) q = -50
+          else if (this.col.clear(eyeOf(o), [s[0], s[1] + 1.4, s[2]])) q *= 0.6
+          d = Math.min(d, q)
+        }
+      d += this.rng.next() * 8
+      if ((best < 0 && bs === this.col.data.spawns[0]) || d > best) {
+        best = d
+        bs = s
+      }
+    }
+    p.body = newBody()
+    p.body.pos = [bs[0], bs[1] + 0.05, bs[2]]
+    p.yaw = bs[3]
+    p.pitch = 0
+    p.health = R.player.health
+    p.armor = 0
+    p.alive = true
+    p.protect = R.player.spawnProtect
+    p.ammo = WEAPONS.map(w => (w.ammo < 0 ? -1 : 0))
+    p.has = WEAPONS.map((_, i) => i === 0)
+    p.wep = p.last = 0
+    p.cool = 0
+    p.charge = 0
+    p.hist = []
+    p.cmd = { ...p.cmd, yaw: p.yaw, pitch: 0, btn: 0, wep: 0 }
+    this.events.push({ e: 'spawn', p: p.id, at: [...p.body.pos], yaw: p.yaw })
+  }
+  /** Eén vaste stap van 1/60 s; per speler minstens één opdracht */
+  step(dt = 1 / R.tickRate) {
+    this.time += dt
+    this.tick++
+    this.col.setTime(this.time)
+    if (this.ended > 0) {
+      this.ended -= dt
+      if (this.ended <= 0) this.restart()
+    } else {
+      this.left -= dt
+      if (!this.warned && this.left < 60 && this.mode.minutes > 1) {
+        this.warned = true
+        this.events.push({ e: 'say', k: 'minute', p: -1 })
+      }
+      if (this.left <= 0) this.finish()
+    }
+    for (const p of this.players) this.stepPlayer(p, p.cmd, dt)
+    for (const q of [...this.projs]) this.stepProj(q, dt)
+    this.stepItems(dt)
+  }
+  restart() {
+    this.ended = 0
+    this.left = this.mode.minutes * 60
+    this.first = this.warned = false
+    this.projs = []
+    for (const i of this.items) i.wait = 0
+    for (const p of this.players) {
+      p.score = p.deaths = p.streak = 0
+      p.alive = false
+    }
+    for (const p of this.players) this.spawn(p)
+    this.events.push({ e: 'start' })
+  }
+  finish() {
+    if (this.ended > 0) return
+    this.ended = 10
+    const w = [...this.players].sort((a, b) => b.score - a.score || a.deaths - b.deaths)[0]
+    this.events.push({ e: 'end', by: w ? w.id : -1 })
+  }
+  stepPlayer(p: Player, c: Cmd, dt: number) {
+    p.hurtT += dt
+    p.cool = Math.max(0, p.cool - dt)
+    p.protect = Math.max(0, p.protect - dt)
+    if (p.multiT > 0) p.multiT -= dt
+    if (!p.alive) {
+      p.respawn -= dt
+      if (this.ended <= 0 && p.respawn <= 0 && (p.bot >= 0 || c.btn & (BTN.fire | BTN.jump) || p.respawn < -3)) this.spawn(p)
+      return
+    }
+    if (this.ended > 0) c = { ...c, mx: 0, mz: 0, btn: 0 }
+    p.yaw = c.yaw
+    p.pitch = clamp(c.pitch, -1.5, 1.5)
+    const ev = move(p.body, c, this.col, dt)
+    if (ev.jump) this.events.push({ e: 'jump', p: p.id })
+    if (ev.dodge) this.events.push({ e: 'dodge', p: p.id })
+    if (ev.land! > 7) this.events.push({ e: 'land', p: p.id, v: ev.land! })
+    if (ev.pad !== undefined) this.events.push({ e: 'pad', p: p.id, i: ev.pad })
+    p.hist.push(this.tick, p.body.pos[0], p.body.pos[1], p.body.pos[2])
+    if (p.hist.length > 4 * 24) p.hist.splice(0, 4)
+    if (p.body.pos[1] < this.col.data.killY) {
+      this.kill(p, p.id, -1, 'torso', [0, -1, 0], false, [])
+      return
+    }
+    if (c.wep !== p.wep && p.has[c.wep] && p.charge <= 0 && p.cool < 0.55) {
+      p.last = p.wep
+      p.wep = c.wep
+      p.cool = Math.max(p.cool, 0.22)
+    }
+    const fire = (c.btn & BTN.fire) !== 0,
+      alt = (c.btn & BTN.alt) !== 0,
+      w = WEAPONS[p.wep]
+    if (p.charge > 0) {
+      p.charge -= dt
+      if (p.charge <= 0) {
+        p.charge = 0
+        this.shoot(p, w, w.alt, true)
+      }
+    } else if (alt && w.alt.proj === 'mine' && !p.altHeld && this.projs.some(q => q.owner === p.id && q.kind === 3)) {
+      for (const q of this.projs.filter(q => q.owner === p.id && q.kind === 3)) this.explode(q, [0, 1, 0])
+      p.cool = Math.max(p.cool, 0.35)
+    } else if (p.cool <= 0 && (fire || (alt && (w.alt.proj !== 'mine' || !p.altHeld)))) {
+      if (p.ammo[p.wep] === 0) {
+        this.best(p)
+      } else if (!fire && w.alt.charge) {
+        p.charge = w.alt.charge
+        p.cool = w.alt.interval
+        this.events.push({ e: 'charge', p: p.id })
+      } else this.shoot(p, w, fire ? w.fire : w.alt, !fire)
+    }
+    p.fireHeld = fire
+    p.altHeld = alt
+    this.pickup(p)
+  }
+  best(p: Player) {
+    for (const i of [2, 3, 1, 0])
+      if (p.has[i] && p.ammo[i] !== 0) {
+        p.last = p.wep
+        p.wep = i
+        p.cool = 0.25
+        return
+      }
+  }
+  shoot(p: Player, w: Weapon, f: Fire, alt: boolean) {
+    const wi = WEAPONS.indexOf(w)
+    if (p.ammo[wi] > 0) p.ammo[wi]--
+    p.cool = Math.max(p.cool, f.interval)
+    p.protect = 0
+    const eye = eyeOf(p),
+      d = dirOf(p.yaw, p.pitch),
+      mz = muzzleOf(p)
+    if (f.kind === 'projectile') {
+      // startpunt iets naast het oog, maar nooit in een muur; mikt op wat onder het vizier ligt
+      const aimT = this.col.ray(eye, mul(d, 60), h).t * 60,
+        aim = mad(eye, d, Math.max(aimT, 6)),
+        m = this.col.clear(eye, mad(mz, d, 0.5)) ? mad(mz, d, 0.4) : eye,
+        v = mul(norm(sub(aim, m)), f.speed!)
+      const q: Proj = {
+        id: this.nextId++,
+        kind: PROJ.indexOf(f.proj!),
+        owner: p.id,
+        pos: m,
+        vel: v,
+        t: 0,
+        bounces: f.bounces ?? 0,
+        alt,
+        wep: wi
+      }
+      this.projs.push(q)
+      this.events.push({ e: 'spawnProj', q: { ...q, pos: [...q.pos], vel: [...q.vel] } })
+      this.events.push({ e: 'shot', p: p.id, w: wi, alt, a: m, ends: [] })
+      return
+    }
+    const ends: { p: V3; n: V3; hit: number }[] = [],
+      dmg = new Map<Player, { n: number; at: V3; part: Part }>(),
+      right = norm(cross(d, [0, 1, 0])),
+      up = cross(right, d),
+      n = f.pellets ?? 1
+    for (let i = 0; i < n; i++) {
+      let dir = d
+      if (f.spread) {
+        const a = this.rng.next() * 6.2832,
+          r = Math.tan((f.spread * Math.PI) / 180) * Math.sqrt(n > 1 ? (i + 0.5) / n : this.rng.next())
+        dir = norm(add(d, add(mul(right, Math.cos(a) * r), mul(up, Math.sin(a) * r))))
+      }
+      let r = this.trace(eye, dir, w.range, p, p.ping),
+        from = eye
+      if (r.player) {
+        const o = dmg.get(r.player)
+        if (o) o.n++
+        else dmg.set(r.player, { n: 1, at: r.p, part: r.part })
+      } else if (f.kind === 'pierce' && r.wall) {
+        // één dunne muur doorboren
+        for (let s = 0.15; s <= f.wall!; s += 0.15) {
+          const q = mad(r.p, dir, s)
+          if (!this.col.sweep(q, [0, 0, 0], [0.02, 0.02, 0.02], h2).inside) {
+            ends.push({ p: r.p, n: r.n, hit: -1 })
+            from = q
+            r = this.trace(q, dir, w.range, p, p.ping)
+            if (r.player) dmg.set(r.player, { n: 1, at: r.p, part: r.part })
+            break
+          }
+        }
+      }
+      void from
+      ends.push({ p: r.p, n: r.n, hit: r.player ? r.player.id : -1 })
+    }
+    this.events.push({ e: 'shot', p: p.id, w: wi, alt, a: mz, ends })
+    for (const [o, q] of dmg) {
+      const vol = q.n > 5
+      this.damage(o, p, f.damage * q.n, d, (f.knock ?? 0) * q.n, wi, q.at, q.part, vol)
+    }
+  }
+  /** Straal tegen muren en spelers; lag > 0 zet doelen terug naar waar de schutter ze zag */
+  trace(a: V3, d: V3, range: number, self: Player | null, lag = 0): { p: V3; n: V3; player: Player | null; part: Part; wall: boolean } {
+    const r = this.col.ray(a, mul(d, range), h)
+    let t = r.t * range,
+      who: Player | null = null
+    const wall = r.t < 1,
+      n: V3 = wall ? [...r.n] : [0, 0, 0]
+    let base: V3 = [0, 0, 0]
+    const back = Math.min(20, Math.round((lag / 1000) * 60))
+    for (const o of this.players) {
+      if (o === self || !o.alive) continue
+      let q = o.body.pos
+      if (back > 1 && o.hist.length > back * 4) {
+        const i = o.hist.length - back * 4
+        q = [o.hist[i + 1], o.hist[i + 2], o.hist[i + 3]]
+      }
+      const k = rayBody(a, d, q)
+      if (k >= 0 && k < t) {
+        t = k
+        who = o
+        base = q
+      }
+    }
+    const p = mad(a, d, t)
+    return { p, n: who ? mul(d, -1) : n, player: who, part: who ? partAt(p, base, who.yaw, d) : 'torso', wall: wall && !who }
+  }
+  damage(o: Player, by: Player | null, dmg: number, dir: V3, knock: number, w: number, at: V3, part: Part, gibby = false) {
+    if (!o.alive || this.ended > 0 || this.ghost) return
+    const self = o === by
+    dmg *= self ? R.selfDamage : 1
+    if (o.protect > 0 && !self) return
+    const b = o.body
+    if (knock) {
+      b.vel = mad(b.vel, dir, knock)
+      if (knock > 3 && b.vel[1] > 1.5) {
+        b.ground = false
+        b.coyote = 0
+      }
+    }
+    const ab = Math.min(o.armor, dmg * R.player.armorAbsorb)
+    o.armor -= ab
+    o.health -= dmg - ab
+    o.hurtT = 0
+    this.events.push({ e: 'hurt', p: o.id, by: by ? by.id : -1, dmg: Math.round(dmg), at, dir, part })
+    if (o.health <= 0) {
+      const gib = -o.health > R.gibOverkill || (gibby && o.health < -8 && w === 2)
+      this.kill(o, by ? by.id : -1, w, part, dir, gib, this.severed(w, part, -o.health, gibby))
+    }
+  }
+  /** Welke lichaamsdelen gaan eraf: afhankelijk van wapen, geraakt deel en overschot */
+  severed(w: number, part: Part, over: number, close: boolean): Part[] {
+    const limbs: Part[] = ['armL', 'armR', 'legL', 'legR'],
+      out = new Set<Part>()
+    if (w === 1) {
+      if (part !== 'torso') out.add(part)
+      if (close) {
+        out.add(this.rng.pick(limbs))
+        if (over > 15) out.add(this.rng.pick(limbs))
+      } else if (part === 'torso' && over > 10) out.add(this.rng.pick(limbs))
+    } else if (w === 2) {
+      out.add(this.rng.pick(limbs))
+      if (over > 12) out.add(this.rng.pick(limbs))
+    } else if (w === 3) out.add(part === 'torso' ? this.rng.pick(limbs) : part)
+    else if (w === 0 && over > 20 && part !== 'torso') out.add(part)
+    return [...out]
+  }
+  kill(o: Player, by: number, w: number, part: Part, dir: V3, gib: boolean, parts: Part[]) {
+    o.alive = false
+    o.health = Math.min(0, o.health)
+    o.deaths++
+    o.respawn = R.player.respawn
+    o.charge = 0
+    o.streak = 0
+    this.events.push({ e: 'kill', p: o.id, by, w, part, dir, gib, parts, at: [...o.body.pos] })
+    const k = this.get(by)
+    if (!k || k === o) o.score--
+    else {
+      k.score++
+      k.streak++
+      k.multi = k.multiT > 0 ? k.multi + 1 : 1
+      k.multiT = 4
+      if (!this.first) {
+        this.first = true
+        this.events.push({ e: 'say', k: 'first', p: k.id })
+      } else if (k.multi > 1) this.events.push({ e: 'say', k: 'multi', p: k.id, n: k.multi })
+      else if (k.streak % 5 === 0) this.events.push({ e: 'say', k: 'streak', p: k.id, n: k.streak })
+      if (k.score >= this.mode.score) this.finish()
+    }
+  }
+  stepProj(q: Proj, dt: number) {
+    const w = WEAPONS[q.wep],
+      f = q.alt ? w.alt : w.fire
+    q.t += dt
+    if (q.kind === 3 && q.t > f.hover!) {
+      if (len(q.vel) > 0) {
+        q.vel = [0, 0, 0]
+        this.events.push({ e: 'hover', id: q.id, p: [...q.pos] })
+      }
+      if (q.t > f.life!) this.explode(q, [0, 1, 0])
+      return
+    }
+    if (q.t > 6) {
+      this.gone(q)
+      return
+    }
+    const sp = len(q.vel)
+    if (!sp) return
+    const d = mul(q.vel, 1 / sp)
+    let go = sp * dt
+    const owner = this.get(q.owner) ?? null
+    for (let it = 0; it < 3 && go > 0; it++) {
+      const r = this.trace(q.pos, d, go, q.t < 0.25 || q.kind !== 1 ? owner : null)
+      if (r.player) {
+        if (q.kind === 1) {
+          const wasDir = d
+          this.damage(r.player, owner, f.damage, wasDir, f.knock!, q.wep, r.p, r.part, false)
+          this.gone(q, r.p)
+          return
+        }
+        q.pos = r.p
+        this.explode(q, r.n, r.player, r.part)
+        return
+      }
+      q.pos = r.p
+      if (!r.wall) return
+      if (q.kind === 1 && q.bounces > 0) {
+        q.bounces--
+        const k = 2 * dot(q.vel, r.n)
+        q.vel = mad(q.vel, r.n, -k)
+        q.pos = mad(q.pos, r.n, 0.03)
+        this.events.push({ e: 'bounce', id: q.id, p: [...q.pos], v: [...q.vel] })
+        return
+      }
+      if (q.kind === 1) {
+        this.gone(q)
+        return
+      }
+      if (q.kind === 3) {
+        q.pos = mad(q.pos, r.n, 0.15)
+        q.t = f.hover!
+        return
+      }
+      q.pos = mad(q.pos, r.n, 0.05)
+      this.explode(q, r.n)
+      return
+    }
+  }
+  gone(q: Proj, p: V3 = q.pos) {
+    this.projs = this.projs.filter(x => x !== q)
+    this.events.push({ e: 'boom', id: q.id, p: [...p], w: -1, alt: q.alt, n: [0, 1, 0] })
+  }
+  explode(q: Proj, n: V3, direct?: Player, part?: Part) {
+    if (!this.projs.includes(q)) return
+    this.projs = this.projs.filter(x => x !== q)
+    const w = WEAPONS[q.wep],
+      f = q.alt ? w.alt : w.fire,
+      owner = this.get(q.owner) ?? null
+    this.events.push({ e: 'boom', id: q.id, p: [...q.pos], w: q.wep, alt: q.alt, n })
+    if (direct) {
+      const d = norm(add(norm(sub(centerOf(direct), q.pos)), [0, 0.35, 0]))
+      this.damage(direct, owner, f.damage, d, f.knock!, q.wep, q.pos, part!, true)
+    }
+    const rad = f.radius!
+    for (const o of [...this.players]) {
+      if (o === direct || !o.alive) continue
+      const c = centerOf(o),
+        near: V3 = [
+          clamp(q.pos[0], c[0] - 0.4, c[0] + 0.4),
+          clamp(q.pos[1], o.body.pos[1], o.body.pos[1] + 1.8),
+          clamp(q.pos[2], c[2] - 0.4, c[2] + 0.4)
+        ],
+        ds = dist(near, q.pos)
+      if (ds > rad) continue
+      if (!this.col.clear(q.pos, c) && !this.col.clear(q.pos, eyeOf(o))) continue
+      const k = 1 - ds / rad,
+        self = o === owner
+      let dir = sub(c, q.pos)
+      if (self) dir = [dir[0] * 0.8, Math.max(dir[1], 0.8), dir[2] * 0.8]
+      dir = norm(add(norm(dir), [0, self ? 0.15 : 0.3, 0]))
+      this.damage(
+        o,
+        owner,
+        f.splash! * k,
+        dir,
+        f.knock! * (self ? 1.08 : 1) * Math.sqrt(k),
+        q.wep,
+        near,
+        this.rng.pick(['armL', 'armR', 'legL', 'legR'] as Part[]),
+        ds < 1
+      )
+    }
+  }
+  pickup(p: Player) {
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i]
+      if (it.wait > 0) continue
+      const d = it.p,
+        b = p.body.pos
+      if (Math.abs(b[0] - d[0]) > 1.05 || Math.abs(b[2] - d[2]) > 1.05 || b[1] - d[1] > 1.4 || d[1] - b[1] > 1.6) continue
+      if (this.take(p, it)) {
+        it.wait = (R.items as Record<string, { respawn: number }>)[it.t].respawn
+        this.events.push({ e: 'item', i, p: p.id })
+      }
+    }
+  }
+  take(p: Player, it: Item): boolean {
+    const I = R.items
+    if (it.t === 'health') {
+      if (p.health >= I.health.max) return false
+      p.health = Math.min(I.health.max, p.health + I.health.amount)
+      return true
+    }
+    if (it.t === 'mega') {
+      if (p.health >= I.mega.max) return false
+      p.health = Math.min(I.mega.max, p.health + I.mega.amount)
+      return true
+    }
+    if (it.t === 'armor' || it.t === 'bigarmor') {
+      if (p.armor >= R.player.maxArmor) return false
+      p.armor = Math.min(R.player.maxArmor, p.armor + I[it.t].amount)
+      return true
+    }
+    const w = WEAPONS.findIndex(x => x.id === it.t)
+    if (p.has[w] && p.ammo[w] >= WEAPONS[w].maxAmmo) return false
+    const had = p.has[w]
+    p.has[w] = true
+    p.ammo[w] = Math.min(WEAPONS[w].maxAmmo, p.ammo[w] + WEAPONS[w].ammo)
+    if (!had && p.wep < w && p.charge <= 0) {
+      p.last = p.wep
+      p.wep = w
+      p.cool = Math.max(p.cool, 0.22)
+    }
+    return true
+  }
+  stepItems(dt: number) {
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i]
+      if (it.wait > 0) {
+        it.wait -= dt
+        if (it.wait <= 0) {
+          it.wait = 0
+          this.events.push({ e: 'itemBack', i })
+        }
+      }
+    }
+  }
+}
+/** Trefvak: staande cilinder, voor beide facties gelijk */
+export function rayBody(a: V3, d: V3, pos: V3): number {
+  const r = 0.46,
+    H = R.player.height + 0.05,
+    ox = a[0] - pos[0],
+    oz = a[2] - pos[2],
+    A = d[0] * d[0] + d[2] * d[2],
+    B = ox * d[0] + oz * d[2],
+    C = ox * ox + oz * oz - r * r
+  let t0 = 0,
+    t1 = 1e9
+  if (A < 1e-8) {
+    if (C > 0) return -1
+  } else {
+    const D = B * B - A * C
+    if (D < 0) return -1
+    const s = Math.sqrt(D)
+    t0 = (-B - s) / A
+    t1 = (-B + s) / A
+  }
+  if (Math.abs(d[1]) < 1e-8) {
+    if (a[1] < pos[1] || a[1] > pos[1] + H) return -1
+  } else {
+    let y0 = (pos[1] - a[1]) / d[1],
+      y1 = (pos[1] + H - a[1]) / d[1]
+    if (y0 > y1) [y0, y1] = [y1, y0]
+    t0 = Math.max(t0, y0)
+    t1 = Math.min(t1, y1)
+  }
+  if (t1 < Math.max(t0, 0)) return -1
+  return Math.max(t0, 0)
+}
+export function partAt(p: V3, base: V3, yaw: number, d: V3): Part {
+  const y = p[1] - base[1],
+    c = Math.cos(yaw),
+    s = Math.sin(yaw),
+    q = mad(p, d, 0.46),
+    x = (q[0] - base[0]) * c - (q[2] - base[2]) * s
+  if (y > 1.52) return Math.abs(x) < 0.24 ? 'head' : x > 0 ? 'armR' : 'armL'
+  if (y > 0.92) return Math.abs(x) > 0.2 ? (x > 0 ? 'armR' : 'armL') : 'torso'
+  return x > 0 ? 'legR' : 'legL'
+}
+export { HULL, G }

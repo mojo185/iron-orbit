@@ -1,0 +1,54 @@
+# IRON ORBIT
+
+Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: arena Drydock 9, vier wapens, iedereen tegen iedereen, bots en online spelen met een code.
+
+**Spelen:** https://mojo185.github.io/iron-orbit/
+
+Het spel toont bloed en losse lichaamsdelen. Dat is terug te zetten of uit te schakelen op het startscherm.
+
+## Besturing
+
+| | Muis en toetsenbord | Controller (Xbox) | Aanraken |
+|---|---|---|---|
+| Lopen, kijken | WASD, muis | linker- en rechterstick | links slepen, rechts vegen |
+| Vuur, tweede vuur | linker- en rechtermuis | RT, LT | knoppen rechts |
+| Springen, ontwijken | spatie, shift | A, B | knoppen rechts |
+| Wapens | 1 t/m 4, scrollen, Q | LB, RB, Y, X vasthouden voor het wiel | tik op een wapen |
+| Scorebord, menu | Tab, Esc | View, Menu | pauzeknop |
+
+Alle knoppen van de controller zijn te wijzigen. Zodra je een controller gebruikt, verdwijnen de aanraakknoppen.
+
+## Zelf draaien
+
+```
+npm install
+npm run dev      # ontwikkelserver
+npm test         # tests van regels, beweging en bots
+npm run build    # controle van types en productieversie in dist/
+```
+
+Elke push naar `main` wordt getest en op GitHub Pages gezet.
+
+## Opbouw
+
+- `src/sim/`: het spel zelf, zonder beeld, geluid of netwerk. Vaste stap van 60 per seconde. Alle getallen staan in `rules.json`, de arena in `level/drydock9.json`. Dit deel en die twee bestanden zijn bedoeld om later mee te nemen naar een andere engine, zoals Unreal.
+- `src/net/`: online spelen. Eén speler is de host en rekent alles uit; gasten voorspellen hun eigen beweging en krijgen 30 keer per seconde een compacte stand. Spelers vinden elkaar via openbare Nostr-relays, daarna loopt het verkeer rechtstreeks over WebRTC.
+- `src/render/`: Three.js met eigen shaders.
+- `src/input/`, `src/audio/`, `src/ui/`: besturing, geluid (wordt op het toestel berekend) en schermen.
+- `tools/`: maakt de arena en de spelbestanden. `tools/art/` draait in Blender en heeft de bronmodellen nodig die niet in deze repository staan.
+
+## Techniek
+
+- Licht vooraf berekend met Cycles: lichtkaart met richting, 2160 peilpunten voor bewegende dingen en een omgevingsbeeld voor weerspiegeling.
+- Texturen in KTX2 (blijven samengeperst op de videokaart), modellen met meshopt.
+- Eén materiaal voor de hele arena, met alle tegels in één texturenreeks.
+- Rekenresolutie die zich aanpast aan de snelheid van het toestel, met verscherping.
+- Houding van de personages wordt berekend, er zijn geen animatiebestanden.
+- Werkt zonder internet na de eerste keer laden en is te installeren als app.
+
+## Herkomst
+
+- Lichaamsvorm van de personages: basismodel van [MakeHuman](http://www.makehumancommunity.org/) (CC0)
+- Materialen: [Poly Haven](https://polyhaven.com/) (CC0)
+- Lettertype: Saira Condensed (SIL Open Font License)
+- [Three.js](https://threejs.org/) (MIT) en [Trystero](https://github.com/dmotz/trystero) (MIT)

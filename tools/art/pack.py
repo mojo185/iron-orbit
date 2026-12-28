@@ -1,0 +1,30 @@
+# pack.py tegels|licht|overig|modellen : maakt de kleine spelbestanden in public/a/
+import sys, os, json, subprocess, numpy as np
+from PIL import Image
+O = '/tmp/out/'; HERE = os.path.dirname(os.path.abspath(__file__)); PUB = HERE + '/../../public/a/'; os.makedirs(PUB, exist_ok=True); K = '/tmp/ktx/KTX-Software-4.4.0-Linux-x86_64/'; ENV = {**os.environ, 'LD_LIBRARY_PATH': K + 'lib'}
+LAYERS = ['floor', 'deck', 'wall', 'steel', 'dark', 'hull', 'hullred', 'yellow', 'conc', 'green', 'haz']
+lin = lambda x: np.where(x <= .04045, x / 12.92, ((x + .055) / 1.055) ** 2.4); srgb = lambda x: np.where(x <= .0031308, x * 12.92, 1.055 * np.clip(x, 1e-7, None) ** (1 / 2.4) - .055)
+def tok(out, files, *a): subprocess.run([K + 'bin/toktx', '--t2', *a, PUB + out, *files], check=True, env=ENV); print(out, os.path.getsize(PUB + out) // 1024, 'KB', flush=True)
+save = lambda p, x: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype('u1')).save(p)
+ETC = ['--encode', 'etc1s', '--clevel', '3', '--qlevel', '190', '--genmipmap']; UAS = ['--encode', 'uastc', '--uastc_quality', '1', '--uastc_rdo_l', '1.6', '--uastc_rdo_d', '8192', '--zcmp', '19', '--genmipmap', '--assign_oetf', 'linear']
+M = sys.argv[1]
+if M == 'tegels':
+    SPEC = dict(floor=('hangar_concrete_floor', .6, (.95, 1, 1.08), 1.25, 0, (.25, .95)), deck=('metal_plate', .25, (.85, .95, 1.05), 1.1, .6, (.25, .8)), wall=('factory_wall', .12, (.46, .54, .60), .9, .1, (.4, 1)), steel=('blue_metal_plate', .30, (.75, .85, .9), 1.1, .35, (.35, .8)), dark=('metal_plate_02', .3, (.5, .55, .6), .8, .6, (.3, .75)), hull=('rusty_metal_sheet', .55, (.95, .93, .88), 1.0, .15, (.35, .9)), hullred=('rusty_painted_metal', .62, (.8, .72, .7), .85, 0, (.4, .9)), yellow=('rusty_metal_sheet', .35, (1.25, .74, .14), 1.05, 0, (.35, .9)), conc=('concrete_wall_006', .4, (.7, .78, .85), 1.0, 0, (.5, 1)), green=('green_metal_rust', .45, (.8, .9, .9), 1.0, .1, (.4, .9)), haz=('rusty_metal_sheet', .4, (1, 1, 1), .8, 0, (.3, .9)))
+    fa, fb = [], []
+    for l in LAYERS:
+        im, sat, tint, val, met, ro = SPEC[l]; g = lambda s, n: np.asarray(Image.open(f'/tmp/tex/{im}_{s}.jpg').convert('RGB').resize((n, n), Image.LANCZOS), 'f4') / 255
+        d = lin(g('d', 1024)); y = d.mean(-1, keepdims=True); d = np.clip((y + (d - y) * sat) * val, 0, 1) * np.array(tint)
+        if l == 'haz': yy, xx = np.mgrid[0:1024, 0:1024] / 1024; st = ((xx + yy) * 4 % 1 < .5)[..., None]; d = d * .28 + .72 * np.where(st, (.62, .36, .05), (.03, .03, .03)) * (.35 + 1.3 * np.clip(y * 2.2, 0, 1))
+        fa.append(f'{O}t_{l}_a.png'); save(fa[-1], srgb(np.clip(d, 0, 1)))
+        n = g('n', 512); r = g('r', 512)[..., :1]; r = ro[0] + r * (ro[1] - ro[0]); fb.append(f'{O}t_{l}_b.png'); save(fb[-1], np.concatenate([n[..., :2], r, np.full_like(r, met)], -1))
+    tok('tiles_a.ktx2', fa, *ETC, '--layers', str(len(fa))); tok('tiles_b.ktx2', fb, *UAS, '--layers', str(len(fb)))
+if M == 'licht':
+    a = np.load(O + 'lm.npy')[::-1]; print('licht', np.percentile(a, [5, 50, 95, 99.8])); k = 8.0; save(O + 'lm.png', np.sqrt(np.clip(a / k, 0, 1)))
+    tok('lm.ktx2', [O + 'lm.png'], '--encode', 'uastc', '--uastc_quality', '2', '--uastc_rdo_l', '.8', '--zcmp', '19', '--assign_oetf', 'linear')
+    d = np.load(O + 'dir.npy')[::-1]; e = np.maximum(d[..., :1], 1e-3); g = np.clip((d[..., 1:] - d[..., :1]) / e / .75, -1, 1); save(O + 'dir.png', g * .5 + .5); tok('dir.ktx2', [O + 'dir.png'], '--encode', 'etc1s', '--clevel', '3', '--qlevel', '220', '--assign_oetf', 'linear')
+if M == 'overig':
+    p = np.load(O + 'probe.npy'); G = json.load(open(O + 'probe.json')); json.dump({**G, 'k': 8}, open(PUB + 'probe.json', 'w'), separators=(',', ':')); save(PUB + 'probe.png', np.sqrt(np.clip(p / 8, 0, 1)))
+    s = Image.open('/tmp/work/saturn.png').convert('RGB').resize((1300, 850), Image.LANCZOS); s.save(PUB + 'saturn.webp', quality=82)
+if M == 'modellen':
+    for n in sys.argv[2:]:
+        big = n in ('breaker', 'relay'); tok(n + '_a.ktx2', [O + n + '_a.png'], *ETC); im = Image.open(O + n + '_b.png'); im = im if big else Image.merge('RGBA', [c.resize((640, 640), Image.LANCZOS) for c in im.split()]); im.save(O + n + '_b2.png'); tok(n + '_b.ktx2', [O + n + '_b2.png'], *UAS)

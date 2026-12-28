@@ -1,0 +1,127 @@
+// Eén lichtmodel voor alles: vooraf berekend licht (lichtkaart of peilpunten) + richting + weerspiegeling + enkele echte lampen
+export const COMMON = /* glsl */ `
+precision highp float; precision highp int; precision highp sampler2DArray; precision highp samplerCube;
+#define NL 4
+uniform samplerCube tEnv; uniform vec4 uLP[NL]; uniform vec3 uLC[NL]; uniform vec3 uFogA, uFogB; uniform float uExp;
+vec3 fog(vec3 c, vec3 p){ vec3 d=p-cameraPosition; float l=length(d); float f=1.-exp(-l*.0105); float w=pow(max(d.x/l,0.),3.)*smoothstep(-26.,30.,p.x); return mix(c, mix(uFogA,uFogB,w), f); }
+vec3 lamps(vec3 p, vec3 n){ vec3 s=vec3(0.); for(int i=0;i<NL;i++){ vec4 q=uLP[i]; vec3 d=q.xyz-p; float r=dot(d,d)*q.w; if(r<1.){ float a=1.-r; s+=uLC[i]*a*a*(.25+.75*max(dot(n,normalize(d)),0.))/(.12+r*6.); } } return s; }
+float ggx(float nh, float r){ float a=r*r; a*=a; float d=nh*nh*(a-1.)+1.; return a/(3.14*d*d+1e-4); }
+// kaal: albedo, metaal, ruwheid, E = invallend licht, Ld = hoofdrichting, dk = sterkte van die richting
+vec3 shade(vec3 al, float me, float ro, vec3 n, vec3 v, vec3 E, vec3 Ld, float dk, float eo){
+  vec3 f0=mix(vec3(.04),al,me); float nv=clamp(dot(n,v),.02,1.); vec3 F=f0+(max(vec3(1.-ro),f0)-f0)*pow(1.-nv,5.);
+  vec3 r=reflect(-v,n); vec3 en=textureLod(tEnv,r,ro*5.5).rgb*eo; vec3 h=normalize(Ld+v); float sp=min(ggx(max(dot(n,h),0.),max(ro,.18)),14.)*.22*dk*max(dot(n,Ld),0.);
+  return al*(1.-me)*E + F*(en+E*sp*2.2);
+}
+`
+export const WORLD_VS = /* glsl */ `
+in vec2 uv1; in vec4 aEm; in float aLay; out vec2 vT, vL; out vec3 vN, vP; flat out float vLay; out vec4 vE;
+void main(){ vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; vN=mat3(modelMatrix)*normal; vT=uv; vL=uv1; vLay=aLay; vE=aEm; gl_Position=projectionMatrix*viewMatrix*w; }`
+export const WORLD_FS =
+  COMMON +
+  /* glsl */ `
+uniform sampler2DArray tA, tB; uniform sampler2D tL, tD; uniform vec4 uCap[6]; uniform float uT; uniform vec3 uAmb[6];
+in vec2 vT, vL; in vec3 vN, vP; flat in float vLay; in vec4 vE; out vec4 o;
+void main(){
+  vec3 N=normalize(vN), aN=abs(N), T, B; if(aN.x>aN.y&&aN.x>aN.z){T=vec3(0.,0.,-1.);B=vec3(0.,1.,0.);} else if(aN.z>=aN.y){T=vec3(1.,0.,0.);B=vec3(0.,1.,0.);} else {T=vec3(1.,0.,0.);B=vec3(0.,0.,-1.);}
+  vec3 al=texture(tA,vec3(vT,vLay)).rgb; vec4 b=texture(tB,vec3(vT,vLay));
+  // grove vlekken breken de herhaling van de tegels
+  float big=texture(tA,vec3(vT*.137+.31,vLay)).g; al*=.62+big*1.5;
+  vec2 q=(b.xy*2.-1.)*1.25; vec3 n=normalize(T*q.x+B*q.y+N*sqrt(max(.05,1.-dot(q,q))));
+  vec3 v=normalize(cameraPosition-vP);
+#ifdef DYN
+  vec3 n2=n*n; vec3 E=n2.x*(n.x>0.?uAmb[0]:uAmb[1])+n2.y*(n.y>0.?uAmb[2]:uAmb[3])+n2.z*(n.z>0.?uAmb[4]:uAmb[5]); vec3 Ld=normalize(N+vec3(.4,.6,0.)); float dk=.4;
+#else
+  vec3 l=texture(tL,vL).rgb; vec3 E=l*l*8.; vec3 g=texture(tD,vL).rgb*2.-1.; E*=clamp(1.+dot(g,n-N)*1.35,.25,2.4);
+  vec3 Ld=normalize(N*.55+g*1.6); float dk=clamp(length(g)*1.3,0.,1.);
+#endif
+  float lum=dot(E,vec3(.3,.6,.1));
+  // schaduw van spelers als capsule langs de hoofdlichtrichting
+  float oc=1.; for(int i=0;i<6;i++){ vec4 c=uCap[i]; if(c.w<=0.) continue; vec3 d=c.xyz-vP; if(dot(d.xz,d.xz)>12.||abs(d.y)>4.) continue;
+    float up=clamp(-d.y,0.,1.35); vec3 e=d+vec3(0.,up,0.); float r2=dot(e,e); float ao=clamp(1.-.20*max(dot(N,e/sqrt(r2+1e-4)),0.)/(r2+.10),0.,1.);
+    vec3 L=normalize(Ld+vec3(0.,.35,0.)); float t=max(0.,dot(d+vec3(0.,.9,0.),L)); vec3 c2=d+vec3(0.,.9,0.)-L*t; c2.y*=.42; float s=smoothstep(.16,.46+t*.10,length(c2)); oc*=min(ao,mix(1.,s,.55*c.w*step(.05,t))); }
+  E*=oc;
+  vec3 Ed=E+lamps(vP,n); float ro=clamp(b.z,.08,1.), eo=clamp(lum*1.5,.04,1.4)*mix(1.,.6,ro);
+  vec3 c=shade(al,b.w,ro,n,v,Ed,Ld,dk,eo);
+  if(vE.a>.5){ vec3 em=vE.rgb*vE.rgb; float k=vE.a>.9?1.:.55+.45*sin(uT*3.); c=em*3.6*k; }
+  o=vec4(fog(c,vP)*uExp,1.);
+}`
+export const MODEL_VS = /* glsl */ `
+#ifdef SKIN
+in vec4 skinIndex, skinWeight; uniform mat4 uB[18];
+#endif
+out vec2 vT; out vec3 vN, vP, vO;
+void main(){ vec4 p=vec4(position,1.); vec3 n=normal; vO=position;
+#ifdef SKIN
+  ivec4 i=ivec4(skinIndex+.5); mat4 m=uB[i.x]*skinWeight.x+uB[i.y]*skinWeight.y+uB[i.z]*skinWeight.z+uB[i.w]*skinWeight.w; p=m*p; n=mat3(m)*n;
+#endif
+  vec4 w=modelMatrix*p; vP=w.xyz; vN=mat3(modelMatrix)*n; vT=uv; gl_Position=projectionMatrix*viewMatrix*w; }`
+export const MODEL_FS =
+  COMMON +
+  /* glsl */ `
+uniform sampler2D tA, tB; uniform vec3 uAmb[6]; uniform vec3 uGlow; uniform vec4 uTint; uniform float uBlood, uFade, uEm, uT, uLift;
+in vec2 vT; in vec3 vN, vP, vO; out vec4 o;
+float h3(vec3 p){ p=fract(p*.3183+.1); p*=17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+float ns(vec3 x){ vec3 i=floor(x),f=fract(x); f=f*f*(3.-2.*f); return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+void main(){
+  vec4 a=texture(tA,vT); vec4 b=texture(tB,vT); vec3 N=normalize(gl_FrontFacing?vN:-vN);
+  vec3 dp1=dFdx(vP), dp2=dFdy(vP); vec2 u1=dFdx(vT), u2=dFdy(vT); vec3 p2=cross(dp2,N), p1=cross(N,dp1); vec3 T=p2*u1.x+p1*u2.x, B=p2*u1.y+p1*u2.y; float im=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-12));
+  vec2 q=b.xy*2.-1.; vec3 n=normalize(T*im*q.x-B*im*q.y+N*sqrt(max(.05,1.-dot(q,q)))); vec3 v=normalize(cameraPosition-vP);
+  vec3 al=a.rgb*uTint.rgb*1.25; float ro=clamp(b.z,.1,1.), me=b.w;
+  if(uBlood>0.){ float s=smoothstep(1.-uBlood*.62,1.-uBlood*.62+.07,ns(vO*9.)*.65+ns(vO*31.)*.35); al=mix(al,vec3(.10,.004,.003),s); ro=mix(ro,.22,s); me=mix(me,0.,s); }
+  vec3 n2=n*n; vec3 E=n2.x*(n.x>0.?uAmb[0]:uAmb[1])+n2.y*(n.y>0.?uAmb[2]:uAmb[3])+n2.z*(n.z>0.?uAmb[4]:uAmb[5]);
+  vec3 W=vec3(.3,.6,.1); vec3 Ld=vec3(dot(uAmb[0]-uAmb[1],W),dot(uAmb[2]-uAmb[3],W),dot(uAmb[4]-uAmb[5],W)); float ll=length(Ld); Ld=ll>1e-4?Ld/ll:vec3(0.,1.,0.);
+  float av=dot((uAmb[0]+uAmb[1]+uAmb[2]+uAmb[3]+uAmb[4]+uAmb[5])/6.,W);
+  E=E*1.25+uLift*(.35+.65*max(n.y,0.)); E+=lamps(vP,n);
+  vec3 c=shade(al,me,ro,n,v,E,Ld,clamp(ll/(av+.05)*.6,0.,1.),clamp(av*1.9+uLift,.12,1.5));
+  float rim=pow(1.-max(dot(n,v),0.),3.5); c+=rim*(av*.2+.012)*vec3(.7,.85,1.); c+=uGlow*(.25+rim*1.6);
+  c+=a.rgb*a.a*a.a*uEm;
+#ifdef FADE
+  if(h3(floor(vO*140.))<uFade) discard;
+#endif
+  o=vec4(fog(c,vP)*uExp,1.);
+}`
+export const PART_VS = /* glsl */ `
+in vec4 aP, aV, aC, aS; uniform float uT; uniform vec3 uR, uU; out vec2 vQ; out vec4 vC; flat out float vK; out float vAge;
+// aP: plek+tijd, aV: snelheid+levensduur, aC: kleur+felheid, aS: maat begin/eind, zwaartekracht, soort
+void main(){ float t=uT-aP.w, k=t/aV.w; if(k<0.||k>=1.||aV.w<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  float kind=floor(aS.w), rnd=fract(aS.w)*6.283; float dr=kind==1.?2.2:kind==0.?.6:.25; float e=(1.-exp(-dr*t))/dr; vec3 c=aP.xyz+aV.xyz*e+vec3(0.,-.5*aS.z*t*t,0.);
+  float s=mix(aS.x,aS.y,kind==1.?sqrt(k):k); vec2 q=position.xy; vec3 w;
+  if(kind==2.||kind==4.){ vec3 vel=aV.xyz*exp(-dr*t)+vec3(0.,-aS.z*t,0.); vec3 d=normalize(vel+1e-4), sd=normalize(cross(d,cameraPosition-c)); float st=kind==4.?.62:1.; w=c+d*q.y*s*st*(1.+length(vel)*(kind==4.?.32:.9))+sd*q.x*s*st; }
+  else { float a=rnd+t*(kind==1.?.5:0.); mat2 m=mat2(cos(a),-sin(a),sin(a),cos(a)); q=m*q; w=c+(uR*q.x+uU*q.y)*s; }
+  vQ=position.xy; vK=kind; vAge=k; float al=kind==1.?smoothstep(0.,.12,k)*(1.-k)*(1.-k*.4):1.-k*k; vC=vec4(aC.rgb,aC.a*al); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`
+export const PART_FS = /* glsl */ `
+precision highp float; uniform sampler2D tN; uniform float uExp; in vec2 vQ; in vec4 vC; flat in float vK; in float vAge; out vec4 o;
+void main(){ float r=length(vQ); if(r>1.) discard; float a;
+  if(vK==1.||vK==3.){ float n=texture(tN,vQ*.33+vec2(vK*.3+vAge*.12,vAge*.2)).r*.65+texture(tN,vQ*.8+.4).r*.35; a=smoothstep(1.,.15,r+(.5-n)*1.3); if(vK==3.){ float h=smoothstep(.25+vAge*.6,.95,n+(1.-r)*.35); vec3 c=mix(vC.rgb*.35,mix(vC.rgb,vec3(1.,.9,.65),h),h); o=vec4(c*vC.a*a*uExp*(.3+h*3.),0.); return; } o=vec4(vC.rgb*uExp,1.)*(a*vC.a); return; }
+  a=vK==2.?(1.-abs(vQ.x))*(1.-r):pow(1.-r,1.7); if(vK==4.){ a=smoothstep(1.,.75,r); o=vec4(vC.rgb*uExp,1.)*(a*vC.a); return; } o=vec4(vC.rgb*a*vC.a*uExp,0.); }`
+export const BEAM_VS = /* glsl */ `
+in vec4 aA, aB, aC; uniform float uT; out vec2 vQ; out vec4 vC; out float vL;
+void main(){ float k=(uT-aA.w)/aB.w; if(k<0.||k>=1.||aB.w<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec3 d=aB.xyz-aA.xyz, p=aA.xyz+d*(position.y*.5+.5); vec3 s=normalize(cross(d,cameraPosition-p)); float w=aC.a*(1.-k*.65)+length(cameraPosition-p)*.0009; p+=s*position.x*w; vQ=position.xy; vL=length(d)*(position.y*.5+.5); vC=vec4(aC.rgb,(1.-k)*(1.-k)); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`
+export const BEAM_FS = /* glsl */ `
+precision highp float; uniform float uExp; in vec2 vQ; in vec4 vC; in float vL; out vec4 o; void main(){ float x=abs(vQ.x); float c=pow(1.-x,2.)*.7+smoothstep(.32,.1,x)*1.6; vec3 k=mix(vC.rgb,vec3(1.),smoothstep(.3,.05,x)*.7); o=vec4(k*c*vC.a*uExp*2.6,0.); }`
+export const DECAL_VS = /* glsl */ `
+in vec4 aP, aN, aS; out vec2 vQ; out vec3 vP; out vec4 vS; flat out float vA; uniform float uT; void main(){ float t=uT-aS.y; if(aS.x<=0.||t>aS.z){ gl_Position=vec4(2.,2.,2.,1.); return; } vec3 n=aN.xyz, u=normalize(abs(n.y)>.9?vec3(1.,0.,0.):cross(vec3(0.,1.,0.),n)); u=normalize(u-n*dot(u,n)); vec3 b=cross(n,u); float c=cos(aP.w), s=sin(aP.w); vec2 q=mat2(c,-s,s,c)*position.xy; float g=aS.x*(aS.w<1.?min(1.,.35+t*5.):1.); vP=aP.xyz+(u*q.x+b*q.y)*g+n*.012; vQ=position.xy; vS=vec4(aN.w,aS.w,t,fract(aP.w*7.)); vA=smoothstep(aS.z,aS.z*.7,t); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); gl_Position.z-=.0006*gl_Position.w; }`
+export const DECAL_FS = /* glsl */ `
+precision highp float; uniform sampler2D tN; uniform float uExp; in vec2 vQ; in vec3 vP; in vec4 vS; flat in float vA; out vec4 o;
+void main(){ float r=length(vQ); if(r>1.) discard; float a0=atan(vQ.y,vQ.x); float n=texture(tN,vQ*.35+vS.w).r, m=texture(tN,vec2(a0*.9+vS.w*3.,.3+vS.w)).r;
+  if(vS.y<1.){ float e=.30+m*.62; float a=smoothstep(e+.05,e-.03,r+(n-.5)*.35); a=max(a,smoothstep(.72,.80,texture(tN,vQ*1.1+vS.w).r)*(1.-r)); vec3 v=normalize(cameraPosition-vP); float sp=pow(max(0.,1.-abs(dot(v,normalize(vec3(.2,1.,.1))))),3.); o=vec4((vec3(.125,.0045,.0035)*vS.x*(.55+n*.9)+sp*.02*vS.x)*uExp*a,a*.93)*vA; }
+  else if(vS.y<2.){ float a=smoothstep(1.,.1,r+(n-.5)*.7)*.8; float g=max(0.,1.-vS.z*1.4)*smoothstep(.45,0.,r); o=vec4(vec3(1.,.25,.03)*g*2.*uExp,a)*vA; }
+  else { float a=smoothstep(.42,.25,r)*.95+smoothstep(1.,.2,r)*.4; float g=max(0.,1.-vS.z*2.2)*smoothstep(.45,0.,r); o=vec4(vec3(1.,.5,.2)*g*3.*uExp,a)*vA; } }`
+export const POST_VS = /* glsl */ `out vec2 vU; void main(){ vU=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }`
+export const DOWN_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform vec2 px; uniform float th; in vec2 vU; out vec4 o; vec3 s(vec2 d){ vec3 c=min(texture(t,vU+d*px).rgb,vec3(30.)); if(th>0.){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(th*.6,th*1.6,l); } return c; } void main(){ o=vec4((s(vec2(0.))*4.+s(vec2(-1.,-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.))+s(vec2(1.,1.)))/8.,1.); }`
+export const UP_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform vec2 px; uniform float k; in vec2 vU; out vec4 o; vec3 s(vec2 d){ return texture(t,vU+d*px).rgb; } void main(){ o=vec4((s(vec2(-2.,0.))+s(vec2(2.,0.))+s(vec2(0.,2.))+s(vec2(0.,-2.))+2.*(s(vec2(-1.,1.))+s(vec2(1.,1.))+s(vec2(1.,-1.))+s(vec2(-1.,-1.))))/12.*k,1.); }`
+export const FINAL_FS = /* glsl */ `
+precision highp float; uniform sampler2D t, tB; uniform vec2 px; uniform float uT, uHurt, uLow, uSharp, uBloom, uZoom; uniform vec3 uFlash; in vec2 vU; out vec4 o;
+// AgX-benadering (Benjamin Wrensch, MIT) met filmisch contrast
+vec3 agx(vec3 c){ const mat3 m=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104); c=m*c; c=clamp(log2(max(c,1e-10)),-12.47393,4.026069); c=(c+12.47393)/16.5; vec3 x2=c*c,x4=x2*x2; c=15.5*x4*x2-40.14*x4*c+31.96*x4-6.868*x2*c+.4298*x2+.1191*c-.00232;
+  float l=dot(c,vec3(.2126,.7152,.0722)); c=pow(max(c,0.),vec3(1.22)); c=l+(c-l)*1.28; const mat3 w=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116); return clamp(w*c,0.,1.); }
+void main(){ vec3 c=texture(t,vU).rgb;
+  // scherpen tegen vervaging bij een lagere rekenresolutie (idee van AMD CAS)
+  vec3 a=texture(t,vU+vec2(px.x,0.)).rgb,b=texture(t,vU-vec2(px.x,0.)).rgb,d=texture(t,vU+vec2(0.,px.y)).rgb,e=texture(t,vU-vec2(0.,px.y)).rgb; vec3 mn=min(c,min(min(a,b),min(d,e))),mx=max(c,max(max(a,b),max(d,e))); vec3 w=sqrt(clamp(mn/max(mx,1e-3),0.,1.))*-uSharp; c=clamp((c+(a+b+d+e)*w)/(1.+4.*w),mn*.7,mx*1.2);
+  c+=texture(tB,vU).rgb*uBloom; vec2 q=vU-.5; float r=dot(q,q); c*=1.-r*(.95+uZoom*1.8); c+=uFlash*(.25+r*2.);
+  c=agx(c*1.02); float l=dot(c,vec3(.3,.6,.1)); c=mix(c,vec3(l)*vec3(1.05,.92,.9),uLow*.55); c=mix(c,vec3(.45,.01,.0),clamp(uHurt*smoothstep(.06,.42,r),0.,.85));
+  float g=fract(sin(dot(gl_FragCoord.xy+fract(uT)*91.7,vec2(12.9898,78.233)))*43758.5453); c+=(g-.5)*.022; o=vec4(c,1.); }`
+export const SHAFT_VS = /* glsl */ `out vec2 vQ; out vec3 vP; void main(){ vQ=uv; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`
+export const SHAFT_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; in vec2 vQ; in vec3 vP; out vec4 o; void main(){ float a=smoothstep(0.,.3,vQ.y)*smoothstep(1.,.6,vQ.y)*pow(1.-vQ.x,1.4); float n=texture(tN,vQ*vec2(.7,1.3)+vec2(uT*.006,0.)).r; float d=smoothstep(.5,7.,length(cameraPosition-vP)); o=vec4(vec3(1.,.82,.62)*a*(.4+n)*.085*d*uExp,0.); }`
+export const SKY_VS = /* glsl */ `out vec2 vQ; void main(){ vQ=uv; vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position=p.xyww; }`
+export const SKY_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform float uExp; in vec2 vQ; out vec4 o; void main(){ vec3 c=texture(t,vQ).rgb; vec2 e=smoothstep(vec2(0.),vec2(.06),vQ)*smoothstep(vec2(1.),vec2(.94),vQ); o=vec4(pow(c,vec3(2.2))*1.15*e.x*e.y*uExp,1.); }`

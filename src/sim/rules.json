@@ -1,0 +1,137 @@
+{
+  "tickRate": 60,
+  "player": {
+    "halfWidth": 0.4,
+    "height": 1.8,
+    "eye": 1.62,
+    "health": 100,
+    "maxHealth": 200,
+    "maxArmor": 100,
+    "armorAbsorb": 0.6667,
+    "respawn": 2.0,
+    "spawnProtect": 1.0
+  },
+  "move": {
+    "speed": 10,
+    "maxHop": 18,
+    "hopGain": 1.07,
+    "accel": 11,
+    "airAccel": 1.6,
+    "airControl": 7,
+    "friction": 7,
+    "stopSpeed": 3,
+    "gravity": 22,
+    "jump": 8,
+    "step": 0.55,
+    "dodgeSpeed": 18,
+    "dodgeUp": 3.4,
+    "dodgeCooldown": 1.2,
+    "coyote": 0.09
+  },
+  "weapons": [
+    {
+      "id": "static",
+      "name": "Static",
+      "color": "#e8eef5",
+      "slot": 1,
+      "ammo": -1,
+      "maxAmmo": -1,
+      "range": 90,
+      "fire": { "kind": "hitscan", "damage": 9, "interval": 0.125, "spread": 0.6, "pellets": 1, "knock": 0.6 },
+      "alt": {
+        "kind": "projectile",
+        "proj": "orb",
+        "damage": 45,
+        "interval": 0.9,
+        "charge": 0.45,
+        "speed": 42,
+        "radius": 1.6,
+        "splash": 30,
+        "knock": 5
+      }
+    },
+    {
+      "id": "shard",
+      "name": "Shardcaster",
+      "color": "#ff7a1f",
+      "slot": 2,
+      "ammo": 12,
+      "maxAmmo": 30,
+      "range": 45,
+      "fire": { "kind": "hitscan", "damage": 9, "interval": 1.0, "spread": 4.6, "pellets": 10, "knock": 1.3 },
+      "alt": {
+        "kind": "projectile",
+        "proj": "disc",
+        "damage": 50,
+        "interval": 1.0,
+        "speed": 38,
+        "bounces": 3,
+        "radius": 0,
+        "splash": 0,
+        "knock": 6
+      }
+    },
+    {
+      "id": "comet",
+      "name": "Comet",
+      "color": "#ff3b2a",
+      "slot": 3,
+      "ammo": 8,
+      "maxAmmo": 24,
+      "range": 120,
+      "fire": {
+        "kind": "projectile",
+        "proj": "rocket",
+        "damage": 100,
+        "interval": 0.9,
+        "speed": 30,
+        "radius": 4.2,
+        "splash": 92,
+        "knock": 13
+      },
+      "alt": {
+        "kind": "projectile",
+        "proj": "mine",
+        "damage": 80,
+        "interval": 0.9,
+        "speed": 26,
+        "radius": 4.6,
+        "splash": 80,
+        "knock": 13,
+        "hover": 0.7,
+        "life": 15
+      }
+    },
+    {
+      "id": "longwave",
+      "name": "Longwave",
+      "color": "#35c8ff",
+      "slot": 4,
+      "ammo": 8,
+      "maxAmmo": 24,
+      "range": 160,
+      "fire": { "kind": "hitscan", "damage": 80, "interval": 1.5, "spread": 0, "pellets": 1, "knock": 7 },
+      "alt": { "kind": "pierce", "damage": 50, "interval": 1.5, "spread": 0, "pellets": 1, "knock": 5, "wall": 1.2 }
+    }
+  ],
+  "selfDamage": 0.45,
+  "items": {
+    "shard": { "respawn": 5 },
+    "comet": { "respawn": 5 },
+    "longwave": { "respawn": 5 },
+    "health": { "amount": 25, "max": 100, "respawn": 12 },
+    "mega": { "amount": 100, "max": 200, "respawn": 35 },
+    "armor": { "amount": 25, "respawn": 12 },
+    "bigarmor": { "amount": 100, "respawn": 25 }
+  },
+  "gibOverkill": 40,
+  "modes": { "ffa": { "name": "Iedereen tegen iedereen", "score": 25, "minutes": 10 } },
+  "bots": [
+    { "name": "Rookie", "react": 0.7, "error": 12, "turn": 3.5, "jump": 0.1, "dodge": 0, "lead": 0, "greed": 14, "fire": 0.55 },
+    { "name": "Regular", "react": 0.5, "error": 8, "turn": 5, "jump": 0.35, "dodge": 0.35, "lead": 0.4, "greed": 26, "fire": 0.75 },
+    { "name": "Veteran", "react": 0.35, "error": 5, "turn": 7, "jump": 0.7, "dodge": 0.65, "lead": 0.75, "greed": 45, "fire": 0.9 },
+    { "name": "Elite", "react": 0.25, "error": 3, "turn": 9, "jump": 0.85, "dodge": 0.8, "lead": 1, "greed": 60, "fire": 0.97 },
+    { "name": "Champion", "react": 0.18, "error": 1.5, "turn": 12, "jump": 0.95, "dodge": 0.95, "lead": 1, "greed": 80, "fire": 1 }
+  ],
+  "botNames": ["Vega", "Rook", "Halley", "Titan", "Mimas", "Juno", "Castor", "Orcus", "Dione", "Kestrel", "Ymir", "Phobos"]
+}

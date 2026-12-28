@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>IRON ORBIT</title>
+<meta name="description" content="Snelle arena-shooter in de ruimte. Speel direct in je browser, tegen bots of met vrienden.">
+<meta name="theme-color" content="#0b0d10">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./favicon.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="preload" href="./ui/saira-700.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" hidden>
+  <div id="dmg"></div>
+  <svg id="cross" viewBox="-60 -60 120 120" fill="none"><g class="sh"><path/></g><g class="ln"><path/></g><circle r="1.8" class="dot"/><path class="hit" d="M-13-13l-9-9M13-13l9-9M-13 13l-9 9M13 13l9 9"/></svg>
+  <div id="touch">
+    <div id="stick"><div id="knob"></div></div>
+    <div class="tb fire" data-b="fire"><svg viewBox="-12 -12 24 24"><circle r="6.5"/><path d="M0-11v5M0 11V6M-11 0h5M11 0H6"/></svg></div>
+    <div class="tb alt" data-b="alt"><svg viewBox="-12 -12 24 24"><ellipse rx="10" ry="4.2" cy="5"/><path d="M0-10v9M-4-4l4 4 4-4"/></svg></div>
+    <div class="tb dodge" data-b="dodge"><svg viewBox="-12 -12 24 24"><path d="M-9 0H9M-4-6L-10 0l6 6M4-6l6 6-6 6"/></svg></div>
+    <div class="tb jump" data-b="jump"><svg viewBox="-12 -12 24 24"><path d="M-8 1L0-7 8 1M-8 9L0 1 8 9"/></svg></div>
+  </div>
+  <button id="pause" class="plate" aria-label="Pauze"><svg viewBox="-12 -12 24 24"><path d="M-4-7V7M4-7V7"/></svg></button>
+  <div id="score" class="plate"><span><b id="s-me">0</b> Jij</span><b id="s-time">0:00</b><span><i id="s-on"></i> <b id="s-op">0</b></span></div>
+  <div id="weps"></div>
+  <div id="feed"></div>
+  <div id="msg"></div><div id="sub"></div>
+  <div id="stats">
+    <div class="plate st" id="st-h"><div><svg viewBox="0 0 24 24"><path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7z"/></svg><b>100</b></div><div class="seg"></div></div>
+    <div class="plate st" id="st-a"><div><svg viewBox="0 0 24 24"><path d="M12 1l9 3v8c0 5-4 9-9 11C7 21 3 17 3 12V4z"/></svg><b>0</b></div><div class="seg"></div></div>
+    <div class="plate st" id="st-w"><div><i class="wi"></i><b>∞</b></div><span>Static</span></div>
+  </div>
+  <div id="wheel" hidden></div>
+  <div id="net"></div>
+</div>
+<div id="board" hidden></div>
+<div id="menu" hidden></div>
+<div id="turn"><div><svg viewBox="0 0 48 48"><rect x="15" y="4" width="18" height="32" rx="3"/><path d="M8 34c2 7 9 10 16 10l-4-4M24 44l-4 3"/></svg><b>Draai je telefoon</b>IRON ORBIT speelt liggend.</div></div>
+<div id="load"><div class="in"><img src="./ui/logo.webp" alt="IRON ORBIT" width="1000" height="163"><div class="bar"><i></i></div><p>Laden</p></div></div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>
