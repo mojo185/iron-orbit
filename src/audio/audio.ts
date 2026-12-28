@@ -156,6 +156,130 @@ const G: Record<string, [number, Gen]> = {
       osc(c, o, 'sine', 1300, 500, 0.03, 1.0, 0.12)
     }
   ],
+  cascade: [
+    0.22,
+    (c, o) => {
+      const w = crush(c, 2)
+      w.connect(o)
+      osc(c, w, 'sawtooth', 1300, 260, 0, 0.1, 0.3)
+      osc(c, w, 'sine', 420, 90, 0, 0.13, 0.7)
+      hiss(c, w, 'bandpass', 5200, 1400, 2, 0, 0.1, 0.5)
+    }
+  ],
+  field: [
+    1.1,
+    (c, o) => {
+      osc(c, o, 'sine', 300, 60, 0, 0.35, 0.8)
+      hiss(c, o, 'bandpass', 700, 2600, 1.2, 0, 0.9, 0.7, 0.05)
+      osc(c, o, 'sawtooth', 95, 82, 0.05, 0.9, 0.16, 0.1)
+    }
+  ],
+  fizz: [
+    0.2,
+    (c, o) => {
+      hiss(c, o, 'bandpass', 3800, 900, 1.5, 0, 0.13, 0.9)
+      osc(c, o, 'sine', 600, 140, 0, 0.1, 0.4)
+    }
+  ],
+  payload: [
+    0.45,
+    (c, o) => {
+      const w = crush(c, 3)
+      w.connect(o)
+      osc(c, w, 'sine', 240, 48, 0, 0.16, 1.2)
+      hiss(c, w, 'lowpass', 2400, 260, 0.8, 0, 0.13, 0.9)
+      osc(c, o, 'square', 900, 620, 0.2, 0.03, 0.12)
+      osc(c, o, 'square', 520, 760, 0.28, 0.03, 0.12)
+    }
+  ],
+  tether: [
+    0.17,
+    (c, o) => {
+      const w = crush(c, 5)
+      w.connect(o)
+      osc(c, w, 'sawtooth', 110, 128, 0, 0.13, 0.35, 0.01)
+      osc(c, w, 'square', 2100, 900, 0, 0.05, 0.12)
+      hiss(c, w, 'highpass', 3500, 6000, 1, 0, 0.12, 0.4)
+    }
+  ],
+  hook: [
+    0.7,
+    (c, o) => {
+      hiss(c, o, 'bandpass', 1200, 4200, 3, 0, 0.12, 0.9)
+      osc(c, o, 'triangle', 2100, 1700, 0.06, 0.14, 0.4)
+      osc(c, o, 'sawtooth', 140, 420, 0.08, 0.55, 0.16, 0.05)
+      hiss(c, o, 'bandpass', 2600, 3600, 8, 0.1, 0.5, 0.4, 0.05)
+    }
+  ],
+  geode: [
+    0.5,
+    (c, o) => {
+      osc(c, o, 'sine', 320, 60, 0, 0.16, 1)
+      hiss(c, o, 'lowpass', 3200, 400, 0.8, 0, 0.12, 0.8)
+      for (const f of [1760, 2637, 3520]) osc(c, o, 'sine', f, f * 0.995, 0.01, 0.4, 0.13)
+    }
+  ],
+  stick: [
+    0.45,
+    (c, o) => {
+      hiss(c, o, 'bandpass', 3000, 1500, 2, 0, 0.05, 0.9)
+      for (const f of [2093, 3136, 4699]) osc(c, o, 'sine', f, f, 0, 0.38, 0.2)
+    }
+  ],
+  glass: [
+    0.8,
+    (c, o) => {
+      for (let i = 0; i < 16; i++) {
+        const f = 1800 + Math.random() * 5200
+        osc(c, o, 'sine', f, f * 0.98, Math.random() * 0.35, 0.12 + Math.random() * 0.2, 0.14)
+      }
+      hiss(c, o, 'highpass', 5000, 7000, 1, 0, 0.3, 0.4)
+    }
+  ],
+  singularity: [
+    1.2,
+    (c, o) => {
+      const w = crush(c, 3)
+      w.connect(o)
+      osc(c, w, 'sine', 70, 28, 0, 0.9, 1.3)
+      osc(c, w, 'sawtooth', 900, 60, 0, 0.4, 0.35)
+      hiss(c, w, 'lowpass', 4000, 120, 0.7, 0, 0.7, 0.9)
+    }
+  ],
+  hole: [
+    2,
+    (c, o) => {
+      osc(c, o, 'sine', 34, 95, 0, 1.7, 1.1, 0.2)
+      osc(c, o, 'sawtooth', 60, 190, 0, 1.7, 0.2, 0.4)
+      hiss(c, o, 'bandpass', 260, 2400, 2.5, 0, 1.75, 0.9, 0.5)
+    }
+  ],
+  implode: [
+    2,
+    (c, o) => {
+      const w = crush(c, 6)
+      w.connect(o)
+      osc(c, w, 'sine', 160, 18, 0, 1.4, 1.4)
+      hiss(c, w, 'lowpass', 7000, 70, 0.6, 0, 1.3, 1.3)
+      osc(c, o, 'sine', 1900, 200, 0, 0.6, 0.25)
+    }
+  ],
+  wave: [
+    1,
+    (c, o) => {
+      osc(c, o, 'sine', 180, 26, 0, 0.7, 1.3)
+      hiss(c, o, 'bandpass', 500, 3500, 0.8, 0, 0.6, 1.1, 0.02)
+    }
+  ],
+  warn: [
+    1.6,
+    (c, o) => {
+      for (const t of [0, 0.5, 1]) {
+        osc(c, o, 'sawtooth', 220, 330, t, 0.36, 0.3, 0.03)
+        osc(c, o, 'square', 110, 165, t, 0.36, 0.18, 0.03)
+      }
+    }
+  ],
   tick: [
     0.09,
     (c, o) => {

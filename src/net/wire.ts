@@ -1,6 +1,8 @@
 // Compacte berichten: invoer (speler naar host) en toestand (host naar speler)
 import type { Cmd, Body } from '../sim/move.ts'
-import type { World, Player } from '../sim/world.ts'
+import { WEAPONS, type World, type Player } from '../sim/world.ts'
+/** Ophogen als berichten veranderen; oude en nieuwe versies kunnen niet samen spelen */
+export const VERSION = 2
 export type SnapP = {
   id: number
   alive: boolean
@@ -69,7 +71,7 @@ export function readCmds(b: ArrayBuffer): Cmd[] {
       yaw: y,
       pitch: p,
       btn: d.getUint8(o + 14),
-      wep: Math.min(3, d.getUint8(o + 15))
+      wep: Math.min(WEAPONS.length - 1, d.getUint8(o + 15))
     })
   }
   return out
@@ -77,7 +79,7 @@ export function readCmds(b: ArrayBuffer): Cmd[] {
 const i16 = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v)))
 export function packSnap(w: World, me: Player | undefined, ack: number): ArrayBuffer {
   const n = w.players.length,
-    b = new ArrayBuffer(26 + n * 25 + (me ? 72 : 0)),
+    b = new ArrayBuffer(24 + n * 25 + (me ? 55 + 16 + 2 + WEAPONS.length : 0)),
     d = new DataView(b)
   d.setUint8(0, 2)
   d.setFloat64(1, w.time)
@@ -116,16 +118,17 @@ export function packSnap(w: World, me: Player | undefined, ack: number): ArrayBu
       o += 4
     }
     o += 12
-    for (const v of [q.coyote, q.dodge, q.hopT, q.padT, me.cool, me.respawn, me.charge]) {
+    for (const v of [q.coyote, q.dodge, q.hopT, q.padT, me.cool, me.respawn, me.charge, ...q.hook, q.hookT]) {
       d.setFloat32(o, v)
       o += 4
     }
-    d.setUint8(o++, (q.ground ? 1 : 0) | (q.jumpHeld ? 2 : 0) | (q.dodgeHeld ? 4 : 0) | (q.onCrane ? 8 : 0))
+    d.setUint8(o++, (q.ground ? 1 : 0) | (q.jumpHeld ? 2 : 0) | (q.dodgeHeld ? 4 : 0) | (q.onCrane ? 8 : 0) | (q.altHeld ? 16 : 0))
     let h = 0
     me.has.forEach((x, i) => {
       if (x) h |= 1 << i
     })
-    d.setUint8(o++, h)
+    d.setUint16(o, h)
+    o += 2
     for (const a of me.ammo) d.setInt8(o++, a)
   }
   return b
@@ -180,15 +183,32 @@ export function readSnap(b: ArrayBuffer): Snap | null {
       cool = F(),
       respawn = F(),
       charge = F(),
+      hook: [number, number, number] = [F(), F(), F()],
+      hookT = F(),
       f = d.getUint8(o++),
-      h = d.getUint8(o++)
+      h = d.getUint16(o)
+    o += 2
     s.own = {
-      body: { pos, vel, coyote, dodge, hopT, padT, ground: !!(f & 1), jumpHeld: !!(f & 2), dodgeHeld: !!(f & 4), onCrane: !!(f & 8) },
+      body: {
+        pos,
+        vel,
+        coyote,
+        dodge,
+        hopT,
+        padT,
+        hook,
+        hookT,
+        ground: !!(f & 1),
+        jumpHeld: !!(f & 2),
+        dodgeHeld: !!(f & 4),
+        onCrane: !!(f & 8),
+        altHeld: !!(f & 16)
+      },
       cool,
       respawn,
       charge,
-      has: [0, 1, 2, 3].map(i => !!(h & (1 << i))),
-      ammo: [0, 1, 2, 3].map(() => d.getInt8(o++))
+      has: WEAPONS.map((_, i) => !!(h & (1 << i))),
+      ammo: WEAPONS.map(() => d.getInt8(o++))
     }
   }
   return s

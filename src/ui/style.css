@@ -296,13 +296,24 @@ body:has(#menu:not([hidden])) #hud {
   gap: 0.3rem;
 }
 #weps button {
-  width: 4.3rem;
-  padding: 0.5rem 0.3rem 0.4rem;
+  width: 3.9rem;
+  padding: 0.5rem 0.2rem 0.4rem;
   display: grid;
   justify-items: center;
   pointer-events: auto;
   font-size: 1rem;
   line-height: 1.05;
+}
+#weps {
+  width: 20.8rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+body.many #feed {
+  top: calc(9.4rem + var(--st));
+}
+#weps button.off {
+  display: none;
 }
 #weps button.no {
   opacity: 0.3;
@@ -467,9 +478,9 @@ body[data-mode='mouse'] #st-w .wi {
 #wheel {
   left: 50%;
   top: 50%;
-  width: 20rem;
-  height: 20rem;
-  margin: -10rem;
+  width: 25rem;
+  height: 25rem;
+  margin: -12.5rem;
   border-radius: 50%;
   background: radial-gradient(circle, transparent 30%, rgba(10, 12, 14, 0.82) 31% 100%);
 }

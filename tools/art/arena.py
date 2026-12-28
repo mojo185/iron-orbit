@@ -7,7 +7,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True); S = bpy.context.scene; C = S.c
 L = json.load(open(HERE + '/../../level/drydock9.json'))
 LAYERS = ['floor', 'deck', 'wall', 'steel', 'dark', 'hull', 'hullred', 'yellow', 'conc', 'green', 'haz']
 SCALE = dict(floor=.16, deck=.45, wall=.14, steel=.22, dark=.25, hull=.16, hullred=.16, yellow=.2, conc=.14, green=.25, haz=.25)
-EM = dict(warm=(1, .60, .28), cool=(.72, .88, 1), pad=(.6, 1, .8), orange=(1, .32, .05), red=(1, .06, .03), shard=(1, .3, .03), comet=(1, .05, .03), longwave=(.05, .55, 1), health=(.12, .9, .35), mega=(.12, .9, .35), armor=(.75, .85, 1), bigarmor=(.75, .85, 1), sign=(1, .55, .15))
+EM = dict(warm=(1, .60, .28), cool=(.72, .88, 1), pad=(.6, 1, .8), orange=(1, .32, .05), red=(1, .06, .03), shard=(1, .3, .03), comet=(1, .05, .03), longwave=(.05, .55, 1), cascade=(1, .08, .36), payload=(.9, .72, .05), tether=(.32, .12, 1), geode=(.05, .85, .16), singularity=(1, .48, .06), window=(1, .62, .30), health=(.12, .9, .35), mega=(.12, .9, .35), armor=(.75, .85, 1), bigarmor=(.75, .85, 1), sign=(1, .55, .15))
 # alles in spelcoordinaten (y omhoog); pas aan het eind naar Blender
 VS, FS, FM, FE = [], [], [], []
 def add(vs, fs, mat, em=None):
@@ -129,13 +129,35 @@ for q in L['pads']:
     x, y, z = q['p']; tube((x, y, z), (x, y + .14, z), 1.15, 'dark', 12, 1.05); tube((x, y + .14, z), (x, y + .17, z), .95, 'dark', 12, em='pad'); tube((x, y + .16, z), (x, y + .21, z), .74, 'steel', 12)
     for a in (0, 2.094, 4.189): beam((x + math.cos(a) * .15, y + .22, z + math.sin(a) * .15), (x + math.cos(a) * .6, y + .22, z + math.sin(a) * .6), .12, .02, 'dark', em='pad')
 for it in L['items']:
-    x, y, z = it['p']; r = .62 if it['t'] in ('bigarmor', 'mega', 'comet', 'longwave', 'shard') else .42; tube((x, y, z), (x, y + .05, z), r, 'dark', 14, r * .93); tube((x, y + .045, z), (x, y + .058, z), r * .82, 'dark', 14, em=it['t']); tube((x, y + .05, z), (x, y + .065, z), r * .70, 'steel', 14)
+    x, y, z = it['p']; r = .42 if it['t'] in ('health', 'armor') else .95 if it['t'] == 'singularity' else .62; tube((x, y, z), (x, y + .05, z), r, 'dark', 14, r * .93); tube((x, y + .045, z), (x, y + .058, z), r * .82, 'dark', 14, em=it['t']); tube((x, y + .05, z), (x, y + .065, z), r * .70, 'steel', 14)
 # ---------- opschriften
 def T(x, y, z, yaw): return Matrix.Translation((x, y, z)) @ Matrix.Rotation(yaw, 4, 'Y')
 text('09', T(-29.98, 13.0, 0, math.pi / 2), 3.6, 'yellow'); text('09', T(24, 1.0, -5.0, 0), .01, 'yellow') if 0 else None
-text('DRYDOCK 9', T(6, 7.2, -20.98, 0), 1.7, 'yellow'); text('DRYDOCK 9', T(-6, 7.2, 20.98, math.pi), 1.7, 'yellow'); text('BAY 09', T(-20, 1.0, -6.99, 0), 1.0, 'hull', .008); text('ORBIT CIRCUIT', T(7, 2.0, -6.01, math.pi), .8, 'yellow', .008); text('ORBIT CIRCUIT', T(-7, 2.0, 6.01, 0), .8, 'yellow', .008)
+text('DRYDOCK 9', T(2, 7.4, -20.98, 0), 1.2, 'yellow'); text('DRYDOCK 9', T(-2, 7.4, 20.98, math.pi), 1.2, 'yellow'); text('BAY 09', T(-20, 1.0, -6.99, 0), 1.0, 'hull', .008); text('ORBIT CIRCUIT', T(7, 2.0, -6.01, math.pi), .8, 'yellow', .008); text('ORBIT CIRCUIT', T(-7, 2.0, 6.01, 0), .8, 'yellow', .008)
+# ---------- verlichte ramen en doorgangen in de wanden, zoals in het sfeerbeeld
+for x, y, w, h in ((-22, 6.0, 1.5, 2.1), (-6, 10.6, 2.2, 1.3), (10, 6.0, 1.5, 2.1), (18, 10.6, 2.2, 1.3)):
+    for s in (1, -1):
+        X = x * s; z = 21 * s; i = z - s * .1; box(X - w / 2 - .16, y - .16, min(z, i), X + w / 2 + .16, y + h + .16, max(z, i), 'steel', .03); j = z - s * .13; box(X - w / 2, y, min(z, j), X + w / 2, y + h, max(z, j), 'dark', em='window')
+        for k in (-.17, .17): box(X + k * w - .04, y, min(z, z - s * .17), X + k * w + .04, y + h, max(z, z - s * .17), 'dark')
+        box(X - w / 2, y + h * .5 - .04, min(z, z - s * .17), X + w / 2, y + h * .5 + .04, max(z, z - s * .17), 'dark')
+# slangen en kabels over de vloer en langs de wand
+def cable(pts, r=.045, m='dark'):
+    for a, b in zip(pts, pts[1:]): tube(a, b, r, m, 6, caps=False)
+for s in (1, -1):
+    for x0, x1 in ((-29, -14), (2, 17)):
+        n = 9; cable([(s * (x0 + (x1 - x0) * k / n), 12.6 - 1.5 * math.sin(math.pi * k / n), s * 20.7) for k in range(n + 1)], .06)
+    cable([(s * (9 + .9 * k), .05, s * (8.2 + .5 * math.sin(k * 1.1))) for k in range(10)], .05); cable([(s * (-12 + .9 * k), 5.05, s * (4.6 + .35 * math.sin(k * .9))) for k in range(9)], .04)
+# gescheurde randen van de romp: scheve platen en stangen
+for k in range(22):
+    s = R.choice((1, -1)); x = R.uniform(-13.5, 13.5); y = R.uniform(.6, 3.6); 
+    if abs(x) < 11: continue
+    a = R.uniform(-.5, .5); w = R.uniform(.5, 1.1); beam((x - math.cos(a) * w, y - math.sin(a) * w, s * -6.07), (x + math.cos(a) * w, y + math.sin(a) * w, s * -6.10), .03, R.uniform(.35, .8), R.choice(('hull', 'steel', 'dark')), up=V((0, 1, 0)))
 # ---------- puin
-for k in range(130):
+for k in range(34):
+    x, z = R.uniform(-27, 28), R.uniform(-13, 13)
+    if abs(z) < 6.6 and abs(x) < 24.5: continue
+    a = R.uniform(0, 3); s = R.uniform(.5, 1.3); beam((x - math.cos(a) * s, .04, z - math.sin(a) * s), (x + math.cos(a) * s, .04 + R.uniform(0, .10), z + math.sin(a) * s), R.uniform(.12, .3), .04, R.choice(('conc', 'hullred', 'steel')))
+for k in range(230):
     x, z = R.uniform(-28, 28), R.uniform(-19.5, 19.5); s = R.uniform(.04, .13); y = 0
     if abs(z) < 6.4 and abs(x) < 15: y = 5 if R.random() < .6 and not (2.6 < x < 7.4 and abs(z) < 3) else 0
     a = R.uniform(0, 3); beam((x - math.cos(a) * s * 1.7, y + s * .4, z - math.sin(a) * s * 1.7), (x + math.cos(a) * s * 1.7, y + s * R.uniform(.4, .9), z + math.sin(a) * s * 1.7), s * 2, s, R.choice(('conc', 'dark', 'hullred')))

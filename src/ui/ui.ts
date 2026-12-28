@@ -8,7 +8,7 @@ const $ = <E extends HTMLElement = HTMLElement>(q: string) => document.querySele
 export const esc = (s: string) => s.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')
 // volledig adres: een los adres in een CSS-variabele wordt anders gezocht naast het stijlbestand
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href.split('#')[0]
-const COL = ['#E8F2FF', '#FF8A2A', '#FF3B2A', '#35C8FF']
+const COL = ['#E8F2FF', '#FF8A2A', '#FF3B2A', '#35C8FF', '#FF4FA3', '#E6DC2E', '#9A6BFF', '#3FD873', '#FFBE3C']
 export const FACTION = [
   { name: 'Breakers', c: '#C8452B', t: '#ff6a4a' },
   { name: 'Relay', c: '#3E78B8', t: '#6fb9ff' }
@@ -18,7 +18,12 @@ const CROSS = [
   'M0-20V-9M0 20V9M-20 0H-9M20 0H9',
   'M-22-8A24 24 0 0 1-8-22M8-22A24 24 0 0 1 22-8M22 8A24 24 0 0 1 8 22M-8 22A24 24 0 0 1-22 8',
   'M-17-17l6 6M17-17l-6 6M-17 17l6-6M17 17l-6-6',
-  'M0-26V-6M0 26V6M-26 0H-6M26 0H6'
+  'M0-26V-6M0 26V6M-26 0H-6M26 0H6',
+  'M-20-6V6M20-6V6M-15 0H-8M15 0H8M0-15V-8',
+  'M-20-10L-12-16M20-10L12-16M-9 8H9M-6 16H6M-3 24H3',
+  'M-18-10L-9 0L-18 10M18-10L9 0L18 10',
+  'M0-22L-10-12M0-22L10-12M-19 11L-16-3M-19 11L-5 14M19 11L16-3M19 11L5 14',
+  'M-24 0A24 24 0 0 1 0-24M24 0A24 24 0 0 1 0 24M-13 0A13 13 0 0 0 0 13M13 0A13 13 0 0 0 0-13'
 ]
 const time = (s: number) => {
   s = Math.max(0, Math.ceil(s))
@@ -70,7 +75,7 @@ export class Ui {
     for (const q of ['#st-h', '#st-a']) $(q + ' .seg').innerHTML = '<i></i>'.repeat(5)
     $('#wheel').innerHTML = WEAPONS.map(
       (w, i) =>
-        `<div style="${mask(i)};transform:translate(${[0, 7, 0, -7][i]}rem,${[-7, 0, 7, 0][i]}rem)"><i class="wi"></i>${w.name}</div>`
+        `<div style="${mask(i)};transform:translate(${(Math.sin((i / WEAPONS.length) * 6.2832) * 9.6).toFixed(2)}rem,${(-Math.cos((i / WEAPONS.length) * 6.2832) * 9.6).toFixed(2)}rem)"><i class="wi"></i>${w.name}</div>`
     ).join('')
     addEventListener('keydown', e => {
       if (!this.screen) return
@@ -129,11 +134,14 @@ export class Ui {
         k = `${has}|${n}|${i === me.wep}`
       this.set('w' + i, k, () => {
         const b = document.querySelector(`#weps [data-w="${i}"]`)!
+        b.classList.toggle('off', !has)
         b.classList.toggle('no', !has || n === 0)
         b.classList.toggle('sel', i === me.wep)
         b.querySelector('span')!.textContent = n < 0 ? '∞' : String(n)
       })
     })
+    const many = me.has.filter(Boolean).length > 5
+    this.set('many', many, () => document.body.classList.toggle('many', many))
     const op = this.rank(w).find(p => p !== me)
     this.text('#s-me', me.score)
     this.text('#s-time', time(w.left))
@@ -212,7 +220,7 @@ export class Ui {
     const e = $('#wheel')
     e.hidden = !open
     if (!open || !me) return -1
-    const i = dir === null ? -1 : (Math.round(dir / (Math.PI / 2)) + 1 + 4) % 4
+    const i = dir === null ? -1 : (Math.round((dir + Math.PI / 2) / ((Math.PI * 2) / WEAPONS.length)) + WEAPONS.length) % WEAPONS.length
     ;[...e.children].forEach((c, k) => {
       c.classList.toggle('no', !me.has[k])
       c.classList.toggle('sel', k === i && me.has[k])

@@ -3,7 +3,7 @@ import R from './rules.json' with { type: 'json' }
 import { type V3, clamp, dist, norm, sub, mad, wrap, yawOf, pitchOf, Rng } from './math.ts'
 import { Collider, newHit } from './collide.ts'
 import { BTN, type Cmd, HULL, fits } from './move.ts'
-import { World, type Player, eyeOf, centerOf, WEAPONS } from './world.ts'
+import { World, type Player, eyeOf, centerOf, FALL, K, PROJ, W as ID, WEAPONS } from './world.ts'
 type Link = { to: number; c: number; k: 0 | 1 | 2 | 3 } // lopen, springen, vallen, springplaat
 export class Nav {
   n: V3[] = []
@@ -235,7 +235,7 @@ export class Bots {
           think: r.next() * 0.2,
           hop: 0,
           style: r.next(),
-          pref: 1 + Math.floor(r.next() * 3),
+          pref: 1 + Math.floor(r.next() * (WEAPONS.length - 2)),
           goal: -1,
           yaw: p.yaw,
           pitch: 0,
@@ -337,7 +337,7 @@ export class Bots {
         l = Math.hypot(d[0], d[2]) || 1,
         fx = d[0] / l,
         fz = d[2] / l,
-        best = [14, 6, 12, 26][p.wep]
+        best = [14, 6, 12, 26, 11, 13, 10, 12, 14][p.wep]
       if (b.strafeT <= 0) {
         b.strafe = r.next() < 0.5 ? -1 : 1
         b.strafeT = r.range(0.4, 1.3)
@@ -391,18 +391,26 @@ export class Bots {
         D = dist(eye, c)
       if (f.speed && b.visible) {
         const tt = (D / f.speed) * L.lead
-        aim = [c[0] + t.body.vel[0] * tt, c[1] + (t.body.ground ? -0.75 : 0), c[2] + t.body.vel[2] * tt]
+        const low = f.radius && t.body.ground ? -0.75 : 0
+        aim = [c[0] + t.body.vel[0] * tt, c[1] + low, c[2] + t.body.vel[2] * tt]
         if (!W.col.clear(eye, aim)) aim = c
+        // boogbaan: hoger mikken voor wat onderweg valt
+        const g = FALL[PROJ.indexOf(f.proj!)],
+          ft = D / f.speed
+        if (g) aim = [aim[0], aim[1] + 0.5 * g * ft * ft - 2.2 * ft, aim[2]]
       }
       const d = sub(aim, eye)
       ty = yawOf(d) + b.ex
       tp = pitchOf(d) + b.ey
       if (b.visible && b.seenT > L.react && Math.abs(wrap(b.yaw - yawOf(d))) < 0.3) {
-        if (p.wep === 2 && D < 3) shoot = 0
+        if ((p.wep === ID.comet || p.wep === ID.payload || p.wep === ID.geode) && D < 3.5) shoot = 0
+        else if (p.wep === ID.singularity && D < 6) shoot = L.dodge > 0.3 ? 2 : 0
         else shoot = D < w.range ? 1 : 0
         if (shoot && r.next() > L.fire && p.wep !== 0) shoot = 0
         if (shoot && p.wep === 0 && Math.sin(W.time * 3 + p.id * 2) > L.fire * 1.6 - 0.5) shoot = 0
         if (shoot && p.wep === 1 && D > 12 && L.dodge > 0.3) shoot = 2
+        if (shoot && p.wep === ID.cascade && t.body.ground && D < 13 && p.ammo[p.wep] > 25 && r.next() < 0.02) shoot = 2
+        if (shoot && p.wep === ID.payload && D < 15 && r.next() < 0.3) shoot = 2
       }
     } else {
       b.lookT -= dt
@@ -419,15 +427,27 @@ export class Bots {
     b.pitch += clamp((tp - b.pitch) * k, -0.1, 0.1)
     if (shoot === 1) btn |= BTN.fire
     else if (shoot === 2) btn |= BTN.alt
+    if (p.wep === ID.geode && t && !p.altHeld && L.dodge > 0.3)
+      for (const q of W.projs) if (q.owner === p.id && q.kind === K.crystal && dist(q.pos, centerOf(t)) < 3) btn |= BTN.alt
     if (p.wep === 2 && shoot && !p.body.ground && pos[1] < 0) btn &= ~BTN.fire
     // wapenkeuze op afstand
     let wep = p.cmd.wep
     if (!p.has[wep]) wep = 0
     const D = t && b.visible ? dist(t.body.pos, pos) : 15
     let bs = -1
-    for (let i = 0; i < 4; i++)
+    for (let i = 0; i < WEAPONS.length; i++)
       if (p.has[i] && p.ammo[i] !== 0) {
-        let s = [1, D < 9 ? 5 : D < 14 ? 2.2 : 0.5, D < 4 ? 1.5 : D < 28 ? 4.4 : 2, D > 14 ? 4.6 : 2.4][i]
+        let s = [
+          1,
+          D < 9 ? 5 : D < 14 ? 2.2 : 0.5,
+          D < 4 ? 1.5 : D < 28 ? 4.4 : 2,
+          D > 14 ? 4.6 : 2.4,
+          D < 18 ? 3.6 : 1.4,
+          D < 4 ? 0.8 : D < 20 ? 3.7 : 0.9,
+          D < 17 ? 4.3 : 0.4,
+          D < 4 ? 0.6 : D < 16 ? 2.9 : 0.8,
+          t && b.visible && D < 28 ? 7 : 0.6
+        ][i]
         if (p.bot === 0) s = i ? 2 : 1
         if (i === b.pref) s *= 1.25
         if (i === p.wep) s *= 1.2
@@ -484,7 +504,7 @@ export class Bots {
       goal = -1,
       item = -1
     W.items.forEach((it, i) => {
-      if (it.wait > (L.greed > 40 ? 3 : 0)) return
+      if (it.wait > (it.t === 'singularity' ? L.greed / 10 : L.greed > 40 ? 3 : 0)) return
       const d = dist(pos, it.p)
       if (d > L.greed && L.greed < 60) return
       let v = 0
@@ -494,7 +514,7 @@ export class Bots {
       else if (it.t === 'bigarmor') v = p.armor < 70 ? 7 : 0
       else {
         const w = WEAPONS.findIndex(x => x.id === it.t)
-        v = p.has[w] ? (p.ammo[w] < 4 ? 2.5 : 0) : w === b.pref ? 7 : 5
+        v = p.has[w] ? (p.ammo[w] < WEAPONS[w].ammo * 0.4 ? 2.5 : 0) : w === ID.singularity ? 11 : w === b.pref ? 7 : 5
       }
       v = (v * (0.7 + this.rng.next() * 0.6)) / (d * 0.12 + 1)
       if (v > best) {

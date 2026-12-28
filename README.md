@@ -1,6 +1,6 @@
 # IRON ORBIT
 
-Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: arena Drydock 9, vier wapens, iedereen tegen iedereen, bots en online spelen met een code.
+Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: arena Drydock 9, negen wapens, iedereen tegen iedereen, bots en online spelen met een code.
 
 **Spelen:** https://mojo185.github.io/iron-orbit/
 
@@ -8,13 +8,29 @@ Het spel toont bloed en losse lichaamsdelen. Dat is terug te zetten of uit te sc
 
 ## Besturing
 
-| | Muis en toetsenbord | Controller (Xbox) | Aanraken |
-|---|---|---|---|
-| Lopen, kijken | WASD, muis | linker- en rechterstick | links slepen, rechts vegen |
-| Vuur, tweede vuur | linker- en rechtermuis | RT, LT | knoppen rechts |
-| Springen, ontwijken | spatie, shift | A, B | knoppen rechts |
-| Wapens | 1 t/m 4, scrollen, Q | LB, RB, Y, X vasthouden voor het wiel | tik op een wapen |
-| Scorebord, menu | Tab, Esc | View, Menu | pauzeknop |
+|                     | Muis en toetsenbord    | Controller (Xbox)                     | Aanraken                   |
+| ------------------- | ---------------------- | ------------------------------------- | -------------------------- |
+| Lopen, kijken       | WASD, muis             | linker- en rechterstick               | links slepen, rechts vegen |
+| Vuur, tweede vuur   | linker- en rechtermuis | RT, LT                                | knoppen rechts             |
+| Springen, ontwijken | spatie, shift          | A, B                                  | knoppen rechts             |
+| Wapens              | 1 t/m 9, scrollen, Q   | LB, RB, Y, X vasthouden voor het wiel | tik op een wapen           |
+| Scorebord, menu     | Tab, Esc               | View, Menu                            | pauzeknop                  |
+
+## Wapens
+
+| Wapen       | Vuur                       | Tweede vuur                                                  |
+| ----------- | -------------------------- | ------------------------------------------------------------ |
+| Static      | snelle pulsen              | opgeladen bol                                                |
+| Shardcaster | tien scherven, dichtbij    | zaagschijf die drie keer stuitert                            |
+| Comet       | raket                      | raket die blijft zweven tot je hem laat ontploffen           |
+| Longwave    | rechte straal, ver weg     | straal door een dunne muur                                   |
+| Cascade     | plasmabollen               | plasmaveld op de vloer                                       |
+| Payload     | granaat die stuitert       | splintergranaat                                              |
+| Tether      | straal tot 20 m            | ingedrukt houden: haak die je naar een muur of plafond trekt |
+| Geode       | kristal dat blijft plakken | al je kristallen laten ontploffen                            |
+| Singularity | zwart gat                  | drukgolf die iedereen wegduwt                                |
+
+Alle getallen staan in `src/sim/rules.json`.
 
 Alle knoppen van de controller zijn te wijzigen. Zodra je een controller gebruikt, verdwijnen de aanraakknoppen.
 

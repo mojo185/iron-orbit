@@ -3,7 +3,7 @@ export const COMMON = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler2DArray; precision highp samplerCube;
 #define NL 4
 uniform samplerCube tEnv; uniform vec4 uLP[NL]; uniform vec3 uLC[NL]; uniform vec3 uFogA, uFogB; uniform float uExp;
-vec3 fog(vec3 c, vec3 p){ vec3 d=p-cameraPosition; float l=length(d); float f=1.-exp(-l*.0105); float w=pow(max(d.x/l,0.),3.)*smoothstep(-26.,30.,p.x); return mix(c, mix(uFogA,uFogB,w), f); }
+vec3 fog(vec3 c, vec3 p){ vec3 d=p-cameraPosition; float l=length(d); float f=1.-exp(-l*.0075); float w=pow(max(d.x/l,0.),3.)*smoothstep(-26.,30.,p.x); return mix(c, mix(uFogA,uFogB,w), f); }
 vec3 lamps(vec3 p, vec3 n){ vec3 s=vec3(0.); for(int i=0;i<NL;i++){ vec4 q=uLP[i]; vec3 d=q.xyz-p; float r=dot(d,d)*q.w; if(r<1.){ float a=1.-r; s+=uLC[i]*a*a*(.25+.75*max(dot(n,normalize(d)),0.))/(.12+r*6.); } } return s; }
 float ggx(float nh, float r){ float a=r*r; a*=a; float d=nh*nh*(a-1.)+1.; return a/(3.14*d*d+1e-4); }
 // kaal: albedo, metaal, ruwheid, E = invallend licht, Ld = hoofdrichting, dk = sterkte van die richting
@@ -31,7 +31,7 @@ void main(){
 #ifdef DYN
   vec3 n2=n*n; vec3 E=n2.x*(n.x>0.?uAmb[0]:uAmb[1])+n2.y*(n.y>0.?uAmb[2]:uAmb[3])+n2.z*(n.z>0.?uAmb[4]:uAmb[5]); vec3 Ld=normalize(N+vec3(.4,.6,0.)); float dk=.4;
 #else
-  vec3 l=texture(tL,vL).rgb; vec3 E=l*l*8.+vec3(.030,.036,.044)*(.7+.3*N.y); vec3 g=texture(tD,vL).rgb*2.-1.; E*=clamp(1.+dot(g,n-N)*1.35,.25,2.4);
+  vec3 l=texture(tL,vL).rgb; vec3 E=l*l*8.+vec3(.012,.0155,.021)*(.7+.3*N.y); vec3 g=texture(tD,vL).rgb*2.-1.; E*=clamp(1.+dot(g,n-N)*1.35,.25,2.4);
   vec3 Ld=normalize(N*.55+g*1.6); float dk=clamp(length(g)*1.3,0.,1.);
 #endif
   float lum=dot(E,vec3(.3,.6,.1));
@@ -81,9 +81,13 @@ void main(){
   vec3 n2=n*n; vec3 E=n2.x*(n.x>0.?uAmb[0]:uAmb[1])+n2.y*(n.y>0.?uAmb[2]:uAmb[3])+n2.z*(n.z>0.?uAmb[4]:uAmb[5]);
   vec3 W=vec3(.3,.6,.1); vec3 Ld=vec3(dot(uAmb[0]-uAmb[1],W),dot(uAmb[2]-uAmb[3],W),dot(uAmb[4]-uAmb[5],W)); float ll=length(Ld); Ld=ll>1e-4?Ld/ll:vec3(0.,1.,0.);
   float av=dot((uAmb[0]+uAmb[1]+uAmb[2]+uAmb[3]+uAmb[4]+uAmb[5])/6.,W);
-  E=E*1.25+uLift*(.35+.65*max(n.y,0.)); E+=lamps(vP,n);
+  
+  // volglicht schuin boven de kijker: geeft vorm in het donker in plaats van een vlakke gloed
+  vec3 Kd=normalize(v+vec3(0.,.9,0.)+cross(v,vec3(0.,1.,0.))*.9); float kd=max(dot(n,Kd),0.); vec3 key=uLift*vec3(1.08,1.,.88)*(.12+2.1*kd*kd);
+  E=E*1.25+key; E+=lamps(vP,n);
   vec3 c=shade(al,me,ro,n,v,E,Ld,clamp(ll/(av+.05)*.6,0.,1.),clamp(av*1.9+uLift,.12,1.5));
-  float rim=pow(1.-max(dot(n,v),0.),3.5); c+=rim*(av*.2+.012)*vec3(.7,.85,1.); c+=uGlow*(.25+rim*1.6);
+  float rim=pow(1.-max(dot(N,v),0.),3.); c+=rim*(.25+.75*max(n.y,0.))*(av*.16+uLift*.10)*vec3(.72,.86,1.);
+  c+=mix(vec3(.04),al,me)*key*min(ggx(max(dot(n,normalize(Kd+v)),0.),max(ro,.34)),6.)*.55; c+=uGlow*(.25+rim*1.6);
   c+=a.rgb*a.a*a.a*uEm;
 #ifdef FADE
   if(h3(floor(vO*140.))<uFade) discard;
@@ -114,7 +118,7 @@ in vec4 aP, aN, aS; out vec2 vQ; out vec3 vP; flat out vec4 vS; flat out float v
 export const DECAL_FS = /* glsl */ `
 precision highp float; uniform sampler2D tN; uniform float uExp; in vec2 vQ; in vec3 vP; flat in vec4 vS; flat in float vA; out vec4 o;
 void main(){ float r=length(vQ); if(r>1.) discard; float a0=atan(vQ.y,vQ.x); float n=texture(tN,vQ*.35+vS.w).r, m=texture(tN,vec2(a0*.9+vS.w*3.,.3+vS.w)).r;
-  if(vS.y<1.){ float e=.30+m*.62; float a=smoothstep(e+.05,e-.03,r+(n-.5)*.35); a=max(a,smoothstep(.72,.80,texture(tN,vQ*1.1+vS.w).r)*(1.-r)); vec3 v=normalize(cameraPosition-vP); float sp=pow(max(0.,1.-abs(dot(v,normalize(vec3(.2,1.,.1))))),3.); o=vec4((vec3(.125,.0045,.0035)*vS.x*(.55+n*.9)+sp*.02*vS.x)*uExp*a,a*.93)*vA; }
+  if(vS.y<1.){ float e=.30+m*.62; float a=smoothstep(e+.05,e-.03,r+(n-.5)*.35); a=max(a,smoothstep(.72,.80,texture(tN,vQ*1.1+vS.w).r)*(1.-r)); vec3 v=normalize(cameraPosition-vP); float sp=pow(max(0.,1.-abs(dot(v,normalize(vec3(.2,1.,.1))))),3.); o=vec4((vec3(.092,.0035,.003)*vS.x*(.55+n*.9)+sp*.02*vS.x)*uExp*a,a*.93)*vA; }
   else if(vS.y<2.){ float a=smoothstep(1.,.1,r+(n-.5)*.7)*.8; float g=max(0.,1.-vS.z*1.4)*smoothstep(.45,0.,r); o=vec4(vec3(1.,.25,.03)*g*2.*uExp,a)*vA; }
   else { float a=smoothstep(.42,.25,r)*.95+smoothstep(1.,.2,r)*.4; float g=max(0.,1.-vS.z*2.2)*smoothstep(.45,0.,r); o=vec4(vec3(1.,.5,.2)*g*3.*uExp,a)*vA; } }`
 export const POST_VS = /* glsl */ `out vec2 vU; void main(){ vU=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }`
@@ -132,6 +136,18 @@ void main(){ vec3 c=texture(t,vU).rgb;
   c=agx(c*1.02); float l=dot(c,vec3(.3,.6,.1)); c=mix(c,vec3(l)*vec3(1.05,.92,.9),uLow*.55); c=mix(c,vec3(.45,.01,.0),clamp(uHurt*smoothstep(.06,.42,r),0.,.85));
   float g=fract(sin(dot(gl_FragCoord.xy+fract(uT)*91.7,vec2(12.9898,78.233)))*43758.5453); c+=(g-.5)*.022; o=vec4(c,1.); }`
 export const SHAFT_VS = /* glsl */ `out vec2 vQ; out vec3 vP; void main(){ vQ=uv; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`
-export const SHAFT_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; in vec2 vQ; in vec3 vP; out vec4 o; void main(){ float a=smoothstep(0.,.3,vQ.y)*smoothstep(1.,.6,vQ.y)*pow(1.-vQ.x,1.4); float n=texture(tN,vQ*vec2(.7,1.3)+vec2(uT*.006,0.)).r; vec3 vd=cameraPosition-vP; float d=smoothstep(.5,7.,length(vd)); a*=smoothstep(.05,.5,abs(dot(normalize(cross(dFdx(vP),dFdy(vP))),normalize(vd))))*smoothstep(0.,.2,vQ.x); o=vec4(vec3(1.,.82,.62)*a*(.4+n)*.085*d*uExp,0.); }`
+export const SHAFT_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; in vec2 vQ; in vec3 vP; out vec4 o; void main(){ float a=smoothstep(0.,.3,vQ.y)*smoothstep(1.,.6,vQ.y)*pow(1.-vQ.x,1.4); float n=texture(tN,vQ*vec2(.7,1.3)+vec2(uT*.006,0.)).r; vec3 vd=cameraPosition-vP; float d=smoothstep(.5,7.,length(vd)); a*=smoothstep(.05,.5,abs(dot(normalize(cross(dFdx(vP),dFdy(vP))),normalize(vd))))*smoothstep(0.,.2,vQ.x); o=vec4(vec3(1.,.82,.62)*a*(.4+n)*.028*d*uExp,0.); }`
 export const SKY_VS = /* glsl */ `out vec2 vQ; void main(){ vQ=uv; vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position=p.xyww; }`
-export const SKY_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform float uExp; in vec2 vQ; out vec4 o; void main(){ vec3 c=texture(t,vQ).rgb; vec2 e=smoothstep(vec2(0.),vec2(.06),vQ)*smoothstep(vec2(1.),vec2(.94),vQ); o=vec4(pow(c,vec3(2.2))*1.15*e.x*e.y*uExp,1.); }`
+export const SKY_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform float uExp; in vec2 vQ; out vec4 o; void main(){ vec3 c=texture(t,vQ).rgb; vec2 e=smoothstep(vec2(0.),vec2(.06),vQ)*smoothstep(vec2(1.),vec2(.94),vQ); float k=smoothstep(.10,.24,max(c.r,c.g)); o=vec4(pow(c,vec3(2.2))*k*.62*e.x*e.y*uExp,1.); }`
+/** Plasmaveld op de vloer: wervelend, met een felle rand */
+export const FIELD_VS = /* glsl */ `out vec2 vQ; void main(){ vQ=position.xz; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position.z-=.0005*gl_Position.w; }`
+export const FIELD_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp,uK; in vec2 vQ; out vec4 o; void main(){ float r=length(vQ); if(r>1.) discard; float a=atan(vQ.y,vQ.x); float n=texture(tN,vQ*.55+vec2(uT*.07,-uT*.05)).r, m=texture(tN,vQ*1.3-vec2(uT*.11,uT*.04)).r; float v=smoothstep(.22,.0,abs(n-m*.9-.02)); float e=smoothstep(.80,.93,r+(n-.5)*.14)*smoothstep(1.,.94,r); float g=(1.-r)*.25; vec3 c=vec3(1.,.09,.36)*(v*.9*(1.-r*.6)+e*1.7+g)+vec3(1.,.7,.85)*(v*v*.5*(1.-r)+e*e*.5); o=vec4(c*uK*uExp*1.5,(v*.3+.35)*uK*(1.-r*r)); }`
+/** Zwart gat: zwarte kern met een dunne gouden rand; de schijf eromheen draait */
+export const HOLE_VS = /* glsl */ `out vec3 vN, vW; out vec2 vQ; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=mat3(modelMatrix)*normal; vQ=position.xz; gl_Position=projectionMatrix*viewMatrix*w; }`
+export const HOLE_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp,uK; in vec3 vN, vW; in vec2 vQ; out vec4 o; void main(){
+#ifdef DISC
+  float r=length(vQ); float t=(r-.42)/.58; if(t<0.||t>1.) discard; float a=atan(vQ.y,vQ.x); float n=texture(tN,vec2(a*.4774+uT*.9/(r+.1),r*2.2)).r; float b=pow(1.-t,1.6)*smoothstep(0.,.08,t); vec3 c=mix(vec3(1.,.32,.04),vec3(1.,.86,.6),b)*b*(.3+n*1.9)*(1.+.6*sin(a+uT*5.)); o=vec4(c*3.4*uK*uExp,b*.55*uK);
+#else
+  float f=pow(1.-abs(dot(normalize(vN),normalize(cameraPosition-vW))),3.); o=vec4(vec3(1.,.55,.16)*f*2.4*uK*uExp,1.);
+#endif
+}`

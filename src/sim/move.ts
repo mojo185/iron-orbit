@@ -15,6 +15,10 @@ export type Body = {
   hopT: number
   padT: number
   onCrane: boolean
+  altHeld: boolean
+  /** Tether: trekt de speler naar dit punt zolang hookT > 0; negatief is wachttijd */
+  hook: V3
+  hookT: number
 }
 export const newBody = (): Body => ({
   pos: [0, 0, 0],
@@ -26,17 +30,21 @@ export const newBody = (): Body => ({
   dodgeHeld: false,
   hopT: 1,
   padT: 0,
-  onCrane: false
+  onCrane: false,
+  altHeld: false,
+  hook: [0, 0, 0],
+  hookT: 0
 })
 const M = R.move,
+  K = R.hook,
   P = R.player,
   H: V3 = [P.halfWidth, P.height / 2, P.halfWidth]
 const h1 = newHit(),
   h2 = newHit(),
   h3 = newHit()
-export type MoveEv = { jump?: boolean; land?: number; dodge?: boolean; pad?: number }
+export type MoveEv = { jump?: boolean; land?: number; dodge?: boolean; pad?: number; hook?: V3; unhook?: boolean }
 /** pos is het punt tussen de voeten */
-export function move(b: Body, c: Cmd, col: Collider, dt: number, speedMul = 1): MoveEv {
+export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, speedMul = 1): MoveEv {
   const ev: MoveEv = {},
     v = b.vel
   if (b.onCrane) {
@@ -122,6 +130,40 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, speedMul = 1): 
     }
     v[1] -= M.gravity * dt
   }
+  // enterhaak: richting het punt versnellen, met wat eigen sturing; loslaten houdt de snelheid
+  const alt = (c.btn & BTN.alt) !== 0
+  if (b.hookT > 0) {
+    const d: V3 = [b.hook[0] - b.pos[0], b.hook[1] - b.pos[1] - 1.1, b.hook[2] - b.pos[2]],
+      l = Math.hypot(d[0], d[1], d[2])
+    b.hookT -= dt
+    if (!hooks || !alt || l < 1.3 || b.hookT <= 0) {
+      b.hookT = -K.cooldown
+      ev.unhook = true
+    } else {
+      const a = K.accel * dt
+      for (let i = 0; i < 3; i++) {
+        const want = (d[i] / l) * K.speed + (i === 0 ? wx : i === 2 ? wz : 0) * 4
+        v[i] += clamp(want - v[i], -a, a)
+      }
+      v[1] += M.gravity * dt * (b.ground ? 0 : 1)
+      if (d[1] > 0.5) b.ground = false
+    }
+  } else {
+    b.hookT = Math.min(0, b.hookT + dt)
+    if (hooks && alt && !b.altHeld && b.hookT === 0) {
+      const p = c.pitch,
+        cp = Math.cos(p),
+        e: V3 = [b.pos[0], b.pos[1] + P.eye, b.pos[2]],
+        r: V3 = [-s * cp * K.range, Math.sin(p) * K.range, -k * cp * K.range],
+        q = col.ray(e, r, h3)
+      if (q.t < 1 && !q.inside) {
+        b.hook = [e[0] + r[0] * q.t + q.n[0] * 0.1, e[1] + r[1] * q.t + q.n[1] * 0.1, e[2] + r[2] * q.t + q.n[2] * 0.1]
+        b.hookT = K.max
+        ev.hook = [...b.hook]
+      } else b.hookT = -0.3
+    }
+  }
+  b.altHeld = alt
   const wasGround = b.ground,
     vy = v[1]
   slide(b, col, dt, wasGround)

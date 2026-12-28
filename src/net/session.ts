@@ -2,10 +2,10 @@
 import type { LevelData } from '../sim/collide.ts'
 import { Bots, Nav } from '../sim/bots.ts'
 import { BTN, type Cmd, move } from '../sim/move.ts'
-import { type Ev, type Player, RULES, WEAPONS, World } from '../sim/world.ts'
+import { type Ev, type Player, RULES, W, WEAPONS, World } from '../sim/world.ts'
 import { lerp, wrap, type V3 } from '../sim/math.ts'
 import { connect, type Link } from './net.ts'
-import { packCmds, packSnap, quant, readCmds, readSnap, type Snap } from './wire.ts'
+import { packCmds, packSnap, quant, readCmds, readSnap, type Snap, VERSION } from './wire.ts'
 export type Opts = { name: string; team: number; level: number; bots: number; minutes: number; score: number }
 export interface Session {
   w: World
@@ -60,7 +60,7 @@ export class HostSession implements Session {
       this.code = code
       this.online = true
       const L = (this.link = connect(code, () => {}))
-      L.onJoin = id => L.send({ t: 'host', v: 1, full: this.humans() >= MAX }, id)
+      L.onJoin = id => L.send({ t: 'host', v: VERSION, full: this.humans() >= MAX }, id)
       L.onLeave = id => {
         const p = this.q.get(id)
         if (p) {
@@ -103,9 +103,9 @@ export class HostSession implements Session {
     this.link?.send({ t: 'r', r: this.rows() })
   }
   msg(m: Record<string, unknown>, id: string) {
-    if (m?.t === 'hey' && !this.q.has(id)) this.link?.send({ t: 'host', v: 1, full: this.humans() >= MAX }, id)
+    if (m?.t === 'hey' && !this.q.has(id)) this.link?.send({ t: 'host', v: VERSION, full: this.humans() >= MAX }, id)
     if (m?.t !== 'join' || this.q.has(id) || !this.link) return
-    if (this.humans() >= MAX) {
+    if (this.humans() >= MAX || m.v !== VERSION) {
       this.link.send({ t: 'full' }, id)
       return
     }
@@ -225,12 +225,16 @@ export class ClientSession implements Session {
   msg(m: Record<string, unknown>, id: string) {
     if (m.t === 'host') {
       if (this.hostId) return
+      if (m.v !== VERSION) {
+        this.gone('De host speelt een andere versie van het spel. Sluit het spel bij jullie allebei en open het opnieuw.')
+        return
+      }
       if (m.full) {
         this.gone('Dit potje zit vol.')
         return
       }
       this.hostId = id
-      this.link.send({ t: 'join', name: this.o.name, team: this.o.team }, id)
+      this.link.send({ t: 'join', v: VERSION, name: this.o.name, team: this.o.team }, id)
     }
     if (id !== this.hostId) return
     if (m.t === 'full') this.gone('Dit potje zit vol.')
@@ -305,7 +309,7 @@ export class ClientSession implements Session {
     p.body = o.body
     if (p.alive) {
       const t = this.clock
-      for (const c of this.pend) move(p.body, c, w.col, 1 / 60)
+      for (const c of this.pend) move(p.body, c, w.col, 1 / 60, p.wep === W.tether && c.wep === W.tether)
       void t
     }
     const d: V3 = [old[0] - p.body.pos[0], old[1] - p.body.pos[1], old[2] - p.body.pos[2]],
@@ -338,11 +342,13 @@ export class ClientSession implements Session {
       p.hurtT += 1 / 60
       p.cool = Math.max(0, p.cool - 1 / 60)
       if (p.alive && w.ended <= 0) {
-        const e = move(p.body, k, w.col, 1 / 60)
+        const e = move(p.body, k, w.col, 1 / 60, p.wep === W.tether)
         if (e.jump) loc.push({ e: 'jump', p: p.id })
         if (e.dodge) loc.push({ e: 'dodge', p: p.id })
         if (e.land! > 7) loc.push({ e: 'land', p: p.id, v: e.land! })
         if (e.pad !== undefined) loc.push({ e: 'pad', p: p.id, i: e.pad })
+        if (e.hook) loc.push({ e: 'hook', p: p.id, at: e.hook })
+        if (e.unhook) loc.push({ e: 'unhook', p: p.id })
         if (k.wep !== p.wep && p.has[k.wep] && p.cool < 0.55) {
           p.last = p.wep
           p.wep = k.wep
@@ -376,7 +382,7 @@ export class ClientSession implements Session {
         p.alive = f > 0.5 ? r.alive : q.alive
       }
     if (S.length && performance.now() - this.t0 > 5000 && this.clock - this.lastSnap > 10) this.gone('De verbinding met de host is weg.')
-    const skip = new Set(['jump', 'dodge', 'pad']),
+    const skip = new Set(['jump', 'dodge', 'pad', 'hook']),
       e = [...loc, ...this.ev.filter(e => !('p' in e && e.p === this.me && (skip.has(e.e) || (e.e === 'shot' && !e.alt))))]
     this.ev = []
     for (const x of e)

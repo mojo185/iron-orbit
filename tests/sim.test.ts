@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { World, emptyCmd, WEAPONS, type Ev } from '../src/sim/world.ts'
+import { K, W, World, emptyCmd, WEAPONS, type Ev } from '../src/sim/world.ts'
 import { Bots, Nav } from '../src/sim/bots.ts'
 import { BTN, move, newBody, padLaunch } from '../src/sim/move.ts'
+import { packSnap, readSnap } from '../src/net/wire.ts'
 import { Collider } from '../src/sim/collide.ts'
 import { dist, type V3 } from '../src/sim/math.ts'
 const L = JSON.parse(readFileSync(new URL('../level/drydock9.json', import.meta.url), 'utf8'))
@@ -104,6 +105,127 @@ test('netwerk voor bots verbindt alle spullen', () => {
   assert.deepEqual(bad, [])
   assert.ok(n.n.length > 600)
 })
+const duel = (wep: number, d = 8) => {
+  const w = new World(L, 4)
+  for (const i of w.items) i.wait = 999
+  const a = w.addPlayer('a', 0),
+    b = w.addPlayer('b', 1)
+  a.body.pos = [-12, 5.01, 1]
+  b.body.pos = [-12 + d, 5.01, 1]
+  a.protect = b.protect = 0
+  a.has[wep] = true
+  a.ammo[wep] = WEAPONS[wep].ammo
+  a.wep = wep
+  const ev: Ev[] = [],
+    run = (sec: number, btn = 0, pitch = 0) => {
+      a.cmd = cmd({ yaw: -Math.PI / 2, pitch, wep, btn })
+      for (let i = 0; i < sec * 60; i++) {
+        w.step()
+        ev.push(...w.events.splice(0))
+      }
+    }
+  run(0.1)
+  return { w, a, b, ev, run }
+}
+test('Cascade: bollen doen 15 schade, het veld 20 per seconde', () => {
+  const q = duel(W.cascade)
+  q.run(0.02, BTN.fire)
+  q.run(0.5)
+  assert.equal(q.b.health, 85)
+  const f = duel(W.cascade)
+  f.run(0.02, BTN.alt, -0.05)
+  f.run(4.5)
+  assert.ok(f.b.health >= 35 && f.b.health <= 50, 'leven ' + f.b.health)
+  assert.equal(f.w.projs.length, 0)
+})
+test('Payload: stuitert en ontploft na 2 s, splintergranaat valt in vieren', () => {
+  const q = duel(W.payload, 14)
+  q.b.body.pos = [-12, 5.01, 20]
+  q.run(0.02, BTN.fire, -0.5)
+  q.run(1.8)
+  assert.ok(q.ev.some(e => e.e === 'bounce'))
+  assert.ok(!q.ev.some(e => e.e === 'boom'))
+  q.run(0.4)
+  assert.equal(q.ev.filter(e => e.e === 'boom').length, 1)
+  const c = duel(W.payload, 14)
+  c.run(0.02, BTN.alt)
+  c.run(3)
+  assert.equal(c.ev.filter(e => e.e === 'spawnProj' && e.q.kind === K.shrapnel).length, 4)
+  assert.equal(c.w.projs.length, 0)
+})
+test('Tether: straal 110 per seconde tot 20 m, haak trekt naar de muur', () => {
+  const q = duel(W.tether)
+  q.run(0.5, BTN.fire)
+  assert.ok(q.b.health <= 50 && q.b.health >= 34, 'leven ' + q.b.health)
+  const far = duel(W.tether, 21.5)
+  far.run(0.5, BTN.fire)
+  assert.equal(far.b.health, 100)
+  const h = duel(W.tether)
+  h.a.body.pos = [-2, 5.01, 4]
+  let top = 0
+  for (let i = 0; i < 60; i++) {
+    h.run(0.016, BTN.alt, 1.2)
+    top = Math.max(top, h.a.body.pos[1])
+  }
+  assert.ok(top > 12, 'hoogte ' + top)
+  h.run(0.1)
+  assert.ok(h.ev.some(e => e.e === 'unhook'))
+})
+test('Geode: kristal plakt en ontploft op bevel', () => {
+  const q = duel(W.geode, 3)
+  q.b.body.pos = [-12, 5.01, 20]
+  q.run(0.02, BTN.fire, -0.6)
+  q.run(1)
+  assert.equal(q.w.projs.length, 1)
+  q.b.body.pos = [q.w.projs[0].pos[0] + 2.6, 5.01, q.w.projs[0].pos[2]]
+  q.run(0.3)
+  assert.equal(q.w.projs.length, 1)
+  q.run(0.02, BTN.alt)
+  assert.equal(q.w.projs.length, 0)
+  assert.ok(q.b.health < 90, 'leven ' + q.b.health)
+})
+test('Singularity: trekt aan en doet 150 schade, de golf duwt zonder schade, komt na 90 s terug', () => {
+  const q = duel(W.singularity, 9)
+  q.b.body.pos[2] = 4.5
+  q.run(0.02, BTN.fire, -0.25)
+  q.run(3)
+  assert.ok(!q.b.alive && q.a.alive, 'leven ' + q.b.health)
+  assert.ok(q.ev.some(e => e.e === 'kill' && e.gib))
+  const g = duel(W.singularity, 5)
+  g.run(0.02, BTN.alt)
+  g.run(0.3)
+  assert.equal(g.b.health, 100)
+  assert.ok(g.b.body.pos[0] > -4.5, 'plek ' + g.b.body.pos)
+  const w = new World(L, 1),
+    i = w.items.findIndex(x => x.t === 'singularity')
+  let warn = 0,
+    back = 0
+  for (let n = 0; n < 60 * 46; n++) {
+    w.step()
+    for (const e of w.events.splice(0)) {
+      if (e.e === 'warn') warn = w.time
+      if (e.e === 'itemBack' && e.i === i) back = w.time
+    }
+  }
+  assert.ok(Math.abs(back - warn - 10) < 0.1, `${warn} ${back}`)
+})
+test('toestand gaat heel over de lijn', () => {
+  const w = new World(L, 1),
+    p = w.addPlayer('a', 0)
+  p.has[8] = p.has[6] = true
+  p.ammo[8] = 2
+  p.wep = 8
+  p.body.hook = [1.5, 2.5, -3.5]
+  p.body.hookT = 1.25
+  p.body.altHeld = true
+  const s = readSnap(packSnap(w, p, 7))!
+  assert.deepEqual(s.own!.has, p.has)
+  assert.deepEqual(s.own!.ammo, p.ammo)
+  assert.deepEqual(s.own!.body.hook, p.body.hook)
+  assert.equal(s.own!.body.hookT, 1.25)
+  assert.ok(s.own!.body.altHeld)
+  assert.equal(s.ps[0].wep, 8)
+})
 for (const lvl of [0, 1, 2])
   test(`acht bots niveau ${lvl + 1} spelen een potje`, () => {
     const w = new World(L, 5 + lvl),
@@ -138,5 +260,6 @@ for (const lvl of [0, 1, 2])
     )
     assert.ok((c.kill ?? 0) > 10)
     assert.ok(falls < (c.kill ?? 0) * 0.15, 'te vaak gevallen: ' + falls)
-    assert.ok(kills.every(k => k > 0))
+    // het superwapen komt maar een paar keer per potje voor
+    assert.ok(kills.slice(0, 8).every(k => k > 0))
   })

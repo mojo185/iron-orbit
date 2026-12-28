@@ -43,8 +43,9 @@ export class Input {
         if (['Tab', 'Space', 'AltLeft', 'F1'].includes(e.code) || e.code.startsWith('Arrow')) e.preventDefault()
         this.setMode('mouse')
         if (e.repeat) return
-        const n = '1234'.indexOf(e.key)
-        if (n >= 0) this.onWeapon(n)
+        // op plaats van de toets, dus ook goed op een AZERTY-toetsenbord
+        const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)
+        if (n) this.onWeapon(+n[1] - 1)
         if (e.code === 'KeyQ') this.onWeapon('last')
         if (e.code === 'Tab') this.onBoard(true)
         if (e.code === 'Escape' || e.code === 'KeyP') this.onMenu()

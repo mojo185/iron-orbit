@@ -17,7 +17,12 @@ def rewire(mode):
             if inp.links: t.links.new(inp.links[0].from_socket, e.inputs[0])
             else:
                 v = inp.default_value; e.inputs[0].default_value = tuple(v)[:3] + (1,) if hasattr(v, '__len__') else (v, v, v, 1)
-        if s.type == 'BSDF_PRINCIPLED':
+        if s.type == 'MIX_SHADER' and s.inputs[1].links and s.inputs[1].links[0].from_node.type == 'EMISSION':   # plasma en kristal achter glas
+            q = s.inputs[1].links[0].from_node
+            if mode == 'color': feed(q.inputs[0], 1)
+            elif mode == 'emit': feed(q.inputs[1], 0)
+            else: e.inputs[0].default_value = (.12,) * 3 + (1,) if mode == 'rough' else (0, 0, 0, 1)
+        elif s.type == 'BSDF_PRINCIPLED':
             if mode == 'color': feed(s.inputs['Base Color'], 1)
             elif mode == 'rough': feed(s.inputs['Roughness'], 0)
             elif mode == 'metal': feed(s.inputs['Metallic'], 0)

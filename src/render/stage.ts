@@ -1,12 +1,12 @@
 // Het toneel: arena, personages, wapen in beeld, losse delen en nabewerking
 import * as T from 'three'
 import type { Assets } from './assets.ts'
-import { Fx, type U } from './fx.ts'
+import { Fx, type U, WCOL } from './fx.ts'
 import { GpuTimer } from './pace.ts'
 import { type PilotKit, type PoseIn, Poser, PIECES, limbBones, makeKit } from './pilot.ts'
 import * as S from './shaders.ts'
 import type { Collider, LevelData } from '../sim/collide.ts'
-import { type Part, WEAPONS } from '../sim/world.ts'
+import { FALL, K, type Part, W, WEAPONS } from '../sim/world.ts'
 import type { V3 } from '../sim/math.ts'
 export type Quality = 0 | 1 | 2
 export type Gore = 'vol' | 'beperkt' | 'uit'
@@ -34,6 +34,7 @@ type Actor = {
   lastG: number
   flash: number
   seen: boolean
+  burn: V3 | null
 }
 type Gib = {
   m: T.Mesh
@@ -48,6 +49,8 @@ type Gib = {
   trail: number
   mat: Mat
   life: number
+  /** Nagloeiende kleur van een brandwond */
+  glow?: V3
 }
 export type FrameActor = {
   id: number
@@ -84,6 +87,8 @@ export class Stage {
   items: T.Object3D[] = []
   itemMats: Mat[] = []
   projs = new Map<number, { o: T.Object3D; kind: number; p: V3; v: V3; t: number; hover: boolean; next: number }>()
+  /** Gespannen kabels van de Tether, per speler */
+  hooks = new Map<number, V3>()
   fp: {
     group: T.Group
     arms: T.Mesh
@@ -137,9 +142,9 @@ export class Stage {
       tEnv: { value: A.env },
       uLP: { value: this.LP },
       uLC: { value: this.LC },
-      uFogA: { value: new V(0.02, 0.028, 0.04) },
-      uFogB: { value: new V(0.27, 0.21, 0.155) },
-      uExp: { value: 1.55 },
+      uFogA: { value: new V(0.006, 0.0085, 0.013) },
+      uFogB: { value: new V(0.075, 0.064, 0.054) },
+      uExp: { value: 2 },
       uT: { value: 0 }
     }
     // ---- arena: één materiaal, in stukken geknipt zodat onzichtbare delen niet worden getekend
@@ -184,7 +189,9 @@ export class Stage {
     const la = amb6()
     this.fx.lum = p => {
       this.ambient(p[0], p[1] + 0.4, p[2], la)
-      return Math.min(1.6, 0.06 + (la[2].x * 0.3 + la[2].y * 0.6 + la[2].z * 0.1) * 0.8 + (la[0].y + la[1].y + la[4].y + la[5].y) * 0.05)
+      return (
+        0.62 * Math.min(1.6, 0.06 + (la[2].x * 0.3 + la[2].y * 0.6 + la[2].z * 0.1) * 0.8 + (la[0].y + la[1].y + la[4].y + la[5].y) * 0.05)
+      )
     }
     this.shafts()
     this.kits = A.pilots.map(makeKit)
@@ -251,6 +258,7 @@ export class Stage {
       light: null
     }
     const fam = amb6()
+    fpm.uniforms.uTint.value.set(0.6, 0.6, 0.62, 1)
     fpm.uniforms.uAmb.value = fam
     fgm.uniforms.uAmb.value = fam
     this.setTeam(0)
@@ -325,6 +333,8 @@ export class Stage {
       u = m.uniforms
     // eigen lichtwaarden terug; een deel en zijn breukvlak delen ze zolang ze in gebruik zijn
     u.uAmb.value = m.userData.amb ??= u.uAmb.value
+    u.uTint.value.set(1, 1, 1, 1)
+    u.uGlow.value.set(0, 0, 0)
     u.tA.value = a
     u.tB.value = b
     u.uBlood.value = u.uFade.value = 0
@@ -485,7 +495,8 @@ export class Stage {
       add(k.model.geo, next())
     }
     for (const w of A.guns) add(w.geo, next())
-    for (const q of [this.flesh.chunk, rocketGeo(), discGeo()]) add(q, next())
+    for (const q of [this.flesh.chunk, rocketGeo(), discGeo(), nadeGeo(), gemGeo()]) add(q, next())
+    for (const k of [K.field, K.hole]) g.add(this.special(k))
     const all: T.Object3D[] = []
     this.scene.traverse(o => {
       if (o.frustumCulled) all.push(o)
@@ -511,7 +522,7 @@ export class Stage {
       poser = new Poser(k.model.rig!)
     mat.uniforms.uB.value = poser.M
     gm.uniforms.uAmb.value = mat.uniforms.uAmb.value
-    mat.uniforms.uLift.value = 0.075
+    mat.uniforms.uLift.value = gm.uniforms.uLift.value = 0.17
     const mesh = new T.Mesh(k.model.geo, mat),
       gun = new T.Mesh(this.A.guns[0].geo, gm)
     mesh.matrixAutoUpdate = gun.matrixAutoUpdate = false
@@ -537,7 +548,8 @@ export class Stage {
       vel: [0, 0, 0],
       lastG: 0,
       flash: 0,
-      seen: true
+      seen: true,
+      burn: null
     }
     this.actors.set(id, a)
     return a
@@ -608,10 +620,32 @@ export class Stage {
     })
     this.stepGibs(dt)
     this.stepProjs(dt)
+    for (const [id, p] of this.hooks) {
+      const m = list.some(f => f.id === id && f.alive) ? this.muzzle(id, id === me) : null
+      if (!m) continue
+      this.fx.beam(m, p, Math.max(dt * 1.6, 0.02), [0.55, 0.4, 0.95], 0.016)
+      if (Math.random() < dt * 20) this.fx.sparks(p, [0, 0.3, 0], [0.6, 0.35, 1], 2, 3)
+    }
     if (Math.random() < dt * 5) {
       const x = 10 + Math.random() * 18,
         z = -10 + Math.random() * 20
       this.fx.part([x, 3 + Math.random() * 9, z], [-0.2, -0.05, 0.1], 7, [1, 0.8, 0.6], 0.35, 0.012, 0.012, 0, 0)
+    }
+    // gloeiende vonken die door de hal drijven
+    if (Math.random() < dt * [5, 9, 16][this.q]) {
+      const a = Math.random() * 6.283,
+        r = 2 + Math.random() * 11
+      this.fx.part(
+        [eye[0] + Math.cos(a) * r, Math.max(0.3, eye[1] - 1.5 + Math.random() * 5), eye[2] + Math.sin(a) * r],
+        [0.7 + Math.random() * 0.9, 0.25 - Math.random() * 0.9, (Math.random() - 0.5) * 1.6],
+        1.6 + Math.random() * 1.8,
+        [1, 0.42, 0.1],
+        3.2,
+        0.011,
+        0.008,
+        0.1,
+        2
+      )
     }
     for (const s of [
       [-13.4, 7.2, -5.8],
@@ -660,7 +694,7 @@ export class Stage {
       a.gun.matrixWorldNeedsUpdate = true
       a.mat.uniforms.uFade.value = f.protect > 0 ? 0.35 + Math.sin(this.time * 30) * 0.2 : 0
       const g = a.flash
-      ;(a.mat.uniforms.uGlow.value as T.Vector3).set(g * 0.8, g * 0.12, g * 0.06)
+      ;(a.mat.uniforms.uGlow.value as T.Vector3).set(g * 0.34, g * 0.05, g * 0.025)
     } else if (a.dead > 0) this.corpse(a, dt)
     const vis = !self && !a.hidden && (f.alive || a.dead > 0)
     a.mesh.visible = vis
@@ -734,7 +768,12 @@ export class Stage {
       s.position.copy(off).applyMatrix4(m)
       s.quaternion.setFromUnitVectors(new V(0, 1, 0), dir.clone().transformDirection(m))
       this.ambient(s.position.x, s.position.y + 0.4, s.position.z, (s.material as Mat).uniforms.uAmb.value)
-      if (t < 1.6 && Math.random() < dt * 26)
+      if (a.burn) {
+        const k = Math.exp(-t * 1.1) * 2
+        ;(s.material as Mat).uniforms.uGlow.value.set(a.burn[0] * k, a.burn[1] * k, a.burn[2] * k)
+        if (Math.random() < dt * 14 * k)
+          this.fx.part([s.position.x, s.position.y, s.position.z], [0, 0.8, 0], 0.7, [0.06, 0.05, 0.055], 0.5, 0.04, 0.2, -0.5, 1)
+      } else if (t < 1.6 && Math.random() < dt * 26)
         this.fx.part(
           [s.position.x, s.position.y, s.position.z],
           [Math.random() - 0.5, 1.6 * Math.exp(-t) + Math.random(), Math.random() - 0.5],
@@ -784,17 +823,33 @@ export class Stage {
       return
     }
     const c: V3 = [pos[0], pos[1] + 1.1, pos[2]]
-    this.fx.bleed(c, dir, gib ? 7 : 3)
-    this.stain(c, dir, gib ? 7 : 3)
+    if (w !== W.tether) {
+      this.fx.bleed(c, dir, gib ? 7 : 3)
+      this.stain(c, dir, gib ? 7 : 3)
+    }
     void me
     void weapon
     if (g === 'beperkt') {
       gib = false
       parts = []
     }
+    a.burn = w === W.cascade ? [2.6, 0.35, 0.9] : null
+    if (gib && w === W.tether) {
+      this.char(a, c, dir)
+      return
+    }
     if (gib) {
       const kit = this.kits[a.team]
-      PIECES.forEach((_, i) => this.addGib(a, kit.pieces[i], PIECES[i].b[0], c, dir, w === 2 ? 9 : 6))
+      PIECES.forEach((_, i) =>
+        this.addGib(
+          a,
+          kit.pieces[i],
+          PIECES[i].b[0],
+          c,
+          dir,
+          w === W.singularity ? 14 : w === 2 || w === W.payload || w === W.geode ? 9 : 6
+        )
+      )
       for (let i = 0; i < (this.q > 1 ? 9 : 4); i++) this.meat(c, dir, 8)
       this.fx.light(c, [2, 0.3, 0.2], 5, 0.2)
       a.hidden = true
@@ -806,14 +861,15 @@ export class Stage {
     const yaw = Math.atan2(o[8], o[0])
     a.mesh.userData.yaw = yaw
     a.mesh.userData.rot = 0
-    const kv = w === 2 ? 7 : w === 1 ? 5 : 3
-    a.fall = [a.vel[0] * 0.5 + dir[0] * kv, Math.max(a.vel[1] * 0.4, 0) + (w === 2 ? 5 : 1.6), a.vel[2] * 0.5 + dir[2] * kv]
+    const blast = w === 2 || w === W.payload || w === W.geode,
+      kv = blast ? 7 : w === 1 ? 5 : 3
+    a.fall = [a.vel[0] * 0.5 + dir[0] * kv, Math.max(a.vel[1] * 0.4, 0) + (blast ? 5 : 1.6), a.vel[2] * 0.5 + dir[2] * kv]
     if (Math.hypot(a.fall[0], a.fall[2]) < 0.3) a.fall[0] = 0.3
     a.cut = parts
     for (const p of parts) {
       if (p === 'torso') continue
       const b = limbBones(p)[0]
-      this.addGib(a, this.kits[a.team].limbs[p], b, c, dir, w === 0 ? 3 : 6)
+      this.addGib(a, this.kits[a.team].limbs[p], b, c, dir, w === 0 || w === W.cascade ? 3 : 6, a.burn)
       const bone = p === 'head' ? 2 : p.startsWith('arm') ? b - 1 : 0,
         H = a.poser.H,
         off = H[b].clone(),
@@ -827,12 +883,52 @@ export class Stage {
       a.stumps.push(s)
     }
   }
-  fleshMat() {
-    return this.loose(this.flesh.a, this.flesh.b, 0.07, 0)
+  /** Tether: het lichaam verkoolt en valt in stukken uiteen, zonder bloed */
+  char(a: Actor, c: V3, dir: V3) {
+    const n0 = this.gibs.length
+    PIECES.forEach((_, i) =>
+      this.addGib(a, this.kits[a.team].pieces[i], PIECES[i].b[0], c, [dir[0] * 0.3, 0, dir[2] * 0.3], 2.2, [0.42, 0.11, 0.8])
+    )
+    for (const g of this.gibs.slice(Math.min(n0, this.gibs.length - 1)))
+      for (const m of [g.mat, g.m.userData.flesh as Mat | undefined])
+        if (m && g.t === 0) {
+          m.uniforms.uTint.value.set(0.09, 0.085, 0.09, 1)
+          m.uniforms.uBlood.value = 0
+          g.trail = 0
+        }
+    this.fx.light(c, [3, 1.4, 6], 6, 0.4)
+    this.fx.many(26, () => {
+      const v = this.fx.rnd(1.2),
+        smoke = Math.random() < 0.45
+      this.fx.part(
+        [c[0] + v[0] * 0.3, c[1] + v[1] * 0.7, c[2] + v[2] * 0.3],
+        [v[0], 0.6 + Math.random(), v[2]],
+        0.9 + Math.random() * 0.9,
+        smoke ? [0.05, 0.045, 0.05] : [0.7, 0.3, 1],
+        smoke ? 0.6 : 2,
+        smoke ? 0.08 : 0.03,
+        smoke ? 0.55 : 0.006,
+        -0.6,
+        smoke ? 1 : 0
+      )
+    })
+    a.hidden = true
+    a.dead = 0
   }
-  addGib(a: Actor, s: { geo: T.BufferGeometry; center: T.Vector3; size: T.Vector3 }, bone: number, c: V3, dir: V3, force: number) {
+  fleshMat() {
+    return this.loose(this.flesh.a, this.flesh.b, 0.028, 0)
+  }
+  addGib(
+    a: Actor,
+    s: { geo: T.BufferGeometry; center: T.Vector3; size: T.Vector3 },
+    bone: number,
+    c: V3,
+    dir: V3,
+    force: number,
+    glow: V3 | null = null
+  ) {
     const k = this.kits[a.team].model,
-      mat = this.loose(k.a, k.b, 0.07),
+      mat = this.loose(k.a, k.b, 0.08),
       m = new T.Mesh(s.geo, mat)
     mat.uniforms.uBlood.value = 0.75
     m.matrixAutoUpdate = false
@@ -891,7 +987,8 @@ export class Stage {
       rest: 0,
       trail: 1,
       mat,
-      life: 9
+      life: 9,
+      ...(glow ? { glow } : {})
     })
   }
   meat(c: V3, dir: V3, force: number) {
@@ -964,6 +1061,13 @@ export class Stage {
           fm = g.m.userData.flesh as Mat | undefined
         g.mat.uniforms.uFade.value = f
         if (fm) fm.uniforms.uFade.value = f
+      }
+      if (g.glow) {
+        // de wond gloeit na en dooft in een paar tellen
+        const k = Math.exp(-g.t * 1.3) * (0.8 + 0.2 * Math.sin(g.t * 31)),
+          fm = g.m.userData.flesh as Mat | undefined
+        fm?.uniforms.uGlow.value.set(g.glow[0] * k * 2, g.glow[1] * k * 2, g.glow[2] * k * 2)
+        g.mat.uniforms.uGlow.value.set(g.glow[0] * k * 0.06, g.glow[1] * k * 0.06, g.glow[2] * k * 0.06)
       }
       if (g.rest < 0.25) {
         g.v.y -= 20 * dt
@@ -1065,6 +1169,42 @@ export class Stage {
     }
   }
   // ---------- projectielen
+  private spare: T.Object3D[][] = [[], []]
+  /** Plasmaveld of zwart gat; hergebruikt, zodat er in een gevecht niets nieuws gemaakt wordt */
+  special(kind: number): T.Object3D {
+    const old = this.spare[kind === K.hole ? 1 : 0].pop()
+    if (old) return old
+    const u = { tN: { value: this.A.noise }, uT: this.uni.uT, uExp: this.uni.uExp, uK: { value: 1 } } as Record<string, T.IUniform>,
+      mk = (vs: string, fs: string, o: Partial<T.ShaderMaterialParameters>) =>
+        new T.ShaderMaterial({ glslVersion: T.GLSL3, uniforms: u, vertexShader: vs, fragmentShader: fs, ...o }),
+      glow: Partial<T.ShaderMaterialParameters> = {
+        transparent: true,
+        depthWrite: false,
+        side: T.DoubleSide,
+        blending: T.CustomBlending,
+        blendSrc: T.OneFactor,
+        blendDst: T.OneMinusSrcAlphaFactor
+      },
+      g = new T.Group()
+    if (kind === K.field) {
+      const m = new T.Mesh(new T.CircleGeometry(1, 32).rotateX(-Math.PI / 2), mk(S.FIELD_VS, S.FIELD_FS, glow))
+      m.renderOrder = 2
+      g.add(m)
+    } else {
+      const disc = new T.Mesh(
+        new T.RingGeometry(0.42, 1, 40, 1).rotateX(-Math.PI / 2),
+        mk(S.HOLE_VS, S.HOLE_FS, { ...glow, defines: { DISC: '' } })
+      )
+      disc.scale.setScalar(2.3)
+      disc.renderOrder = 2
+      g.add(new T.Mesh(this.glowGeo, mk(S.HOLE_VS, S.HOLE_FS, {})), disc)
+    }
+    g.traverse(o => (o.frustumCulled = false))
+    g.userData.u = u
+    g.userData.kind = kind
+    return g
+  }
+  private gemM?: Mat
   addProj(id: number, kind: number, p: V3, v: V3) {
     let o: T.Object3D
     if (kind === 2 || kind === 3) {
@@ -1074,48 +1214,107 @@ export class Stage {
       o = g
     } else if (kind === 1) {
       o = new T.Mesh(discGeo(), this.steel())
+    } else if (kind >= K.grenade && kind <= K.shrapnel) {
+      o = new T.Mesh(nadeGeo(), this.steel())
+      o.scale.setScalar(kind === K.shrapnel ? 0.7 : 1.15)
+    } else if (kind === K.crystal) {
+      o = new T.Mesh(gemGeo(), (this.gemM ??= this.kitMat([0.03, 0.62, 0.14])))
+    } else if (kind === K.field || kind === K.hole) {
+      o = this.special(kind)
+      o.children[0].visible = kind === K.hole
+      o.scale.setScalar(kind === K.hole ? 0.16 : 1)
     } else o = new T.Object3D()
     o.position.set(...p)
     this.scene.add(o)
     this.projs.set(id, { o, kind, p: [...p], v: [...v], t: 0, hover: false, next: 0 })
   }
-  setProj(id: number, p: V3, v: V3) {
+  setProj(id: number, p: V3, v: V3, n?: V3) {
     const q = this.projs.get(id)
     if (q) {
+      const still = !v[0] && !v[1] && !v[2]
+      if (still && !q.hover) q.t = 0
+      if (n) q.o.quaternion.setFromUnitVectors(new V(0, 1, 0), new V(n[0], n[1], n[2]))
       q.p = [...p]
       q.v = [...v]
       q.hover = !v[0] && !v[1] && !v[2]
     }
   }
+  /** Haalt een projectiel weg en geeft de soort terug */
   endProj(id: number) {
     const q = this.projs.get(id)
-    if (q) {
-      this.scene.remove(q.o)
-      this.projs.delete(id)
+    if (!q) return -1
+    this.scene.remove(q.o)
+    this.projs.delete(id)
+    if (q.o.userData.u) this.spare[q.kind === K.hole ? 1 : 0].push(q.o)
+    return q.kind
+  }
+  /** Monding van het wapen van een speler, in de wereld */
+  muzzle(id: number, me: boolean): V3 | null {
+    const ac = this.actors.get(id)
+    if (me) {
+      const x = this.A.guns[this.fp.wep].geo.boundingBox!.max.x,
+        q = new V(x, 0.02, 0).applyMatrix4(this.fp.gun.matrix).applyMatrix4(this.cam.matrixWorld)
+      q.sub(this.cam.position).multiplyScalar(0.75).add(this.cam.position)
+      return [q.x, q.y, q.z]
     }
+    if (!ac?.mesh.visible) return null
+    const q = new V(this.A.guns[ac.gunI].geo.boundingBox!.max.x, 0.02, 0).applyMatrix4(ac.gun.matrix)
+    return [q.x, q.y, q.z]
+  }
+  /** Bliksem: een rechte kern met grillige zijtakken */
+  arc(a: V3, b: V3, c: V3, life: number, wd: number) {
+    this.fx.beam(a, b, life, c, wd)
+    const n = this.q ? 6 : 4,
+      l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+      j = Math.min(0.26, l * 0.04)
+    let p = a
+    for (let i = 1; i <= n; i++) {
+      const t = i / n,
+        r = i === n ? [0, 0, 0] : this.fx.rnd(j),
+        q: V3 = [a[0] + (b[0] - a[0]) * t + r[0], a[1] + (b[1] - a[1]) * t + r[1], a[2] + (b[2] - a[2]) * t + r[2]]
+      this.fx.beam(p, q, life * 0.8, [c[0] * 0.8, c[1] * 0.8, c[2]], wd * 0.45)
+      p = q
+    }
+  }
+  /** Drukgolf van de Singularity */
+  wave(p: V3) {
+    this.fx.light(p, [6, 3.6, 1.2], 14, 0.5)
+    this.fx.ring(p, [1, 0.6, 0.2], 26, 90, 0.42)
+    this.fx.ring([p[0], p[1] - 0.8, p[2]], [0.3, 0.26, 0.22], 14, 26, 0.7, 0.6)
+    const d = Math.hypot(p[0] - this.cam.position.x, p[1] - this.cam.position.y, p[2] - this.cam.position.z)
+    // van binnenuit gezien zou de gloed het hele beeld vullen
+    if (d > 3) this.fx.part(p, [0, 0, 0], 0.3, [1, 0.62, 0.22], 1.8, 0.6, 4, 0, 0)
+    else this.flash = [0.22, 0.13, 0.04]
+    this.shake = Math.min(1.4, this.shake + Math.max(0, 1.1 - d / 14))
   }
   stepProjs(dt: number) {
     const L = (this.fx.lights = this.fx.lights.filter(l => l.life < 90))
     for (const [id, q] of this.projs) {
       q.t += dt
       q.next -= dt
-      if (q.t > 17) {
+      if (q.t > 27) {
         this.endProj(id)
         continue
       }
       const p = q.p
+      if (!q.hover) q.v[1] -= FALL[q.kind] * dt
       p[0] += q.v[0] * dt
       p[1] += q.v[1] * dt
       p[2] += q.v[2] * dt
       q.o.position.set(p[0], p[1], p[2])
       const l = Math.hypot(...q.v)
-      if (l > 1 && q.kind !== 1) q.o.quaternion.setFromUnitVectors(new V(0, 0, 1), new V(q.v[0] / l, q.v[1] / l, q.v[2] / l))
+      if (q.kind >= K.grenade && q.kind <= K.shrapnel) {
+        if (l > 0.5) q.o.rotation.x += dt * l * 1.4
+      } else if (q.kind === K.crystal && q.hover) {
+        /* zit vast aan zijn vlak */
+      } else if (l > 1 && q.kind !== 1) q.o.quaternion.setFromUnitVectors(new V(0, 0, 1), new V(q.v[0] / l, q.v[1] / l, q.v[2] / l))
       else {
         q.o.rotation.y += dt * (q.kind === 1 ? 30 : 3)
         if (q.kind === 3) q.o.position.y += Math.sin(q.t * 4) * 0.04
       }
       const at: V3 = [p[0], p[1], p[2]]
-      if (q.kind >= 2) {
+      if (q.kind >= K.plasma) this.glowProj(q, at, L)
+      else if (q.kind >= 2) {
         L.push({ p: at, c: q.hover ? [3 + Math.sin(q.t * 12) * 1.5, 0.5, 0.3] : [5, 2, 0.6], r: 6, t: 0, life: 99 })
         const b: V3 = l > 1 ? [p[0] - (q.v[0] / l) * 0.3, p[1] - (q.v[1] / l) * 0.3, p[2] - (q.v[2] / l) * 0.3] : at
         this.fx.part(b, [0, 0, 0], 0.05, q.hover ? [1, 0.1, 0.05] : [1, 0.6, 0.25], 4, q.hover ? 0.28 : 0.26, 0.2, 0, 0)
@@ -1137,33 +1336,110 @@ export class Stage {
       }
     }
   }
+  private glowProj(q: { o: T.Object3D; kind: number; v: V3; t: number; hover: boolean; next: number }, at: V3, L: Fx['lights']) {
+    const f = this.fx,
+      go = q.next <= 0,
+      add = (c: V3, r: number, p = at) => L.push({ p, c, r, t: 0, life: 99 })
+    if (q.kind === K.plasma || (q.kind === K.field && !q.hover)) {
+      const k = q.kind === K.field ? 1.7 : 1
+      add([1.5 * k, 0.2, 0.65 * k], 4.5)
+      f.part(at, [0, 0, 0], 0.05, [1, 0.16, 0.5], 4.5, 0.21 * k, 0.17 * k, 0, 0)
+      f.part(at, [0, 0, 0], 0.05, [1, 0.75, 0.9], 4, 0.08 * k, 0.07 * k, 0, 0)
+      if (go) {
+        q.next = 0.03
+        f.part(at, f.rnd(0.7), 0.22, [1, 0.12, 0.42], 1.8, 0.07 * k, 0.015, 0, 0)
+      }
+    } else if (q.kind === K.field) {
+      const u = q.o.userData.u as Record<string, { value: number }>,
+        k = Math.min(1, q.t * 5) * Math.min(1, Math.max(0, (3 - q.t) * 2.5))
+      q.o.children[0].visible = true
+      q.o.quaternion.identity()
+      q.o.scale.set(2.45 * Math.min(1, 0.3 + q.t * 4), 1, 2.45 * Math.min(1, 0.3 + q.t * 4))
+      u.uK.value = k
+      add([1.7 * k, 0.2 * k, 0.7 * k], 6, [at[0], at[1] + 0.7, at[2]])
+      if (go) {
+        q.next = 0.035
+        const a = Math.random() * 6.283,
+          r = Math.sqrt(Math.random()) * 2.2
+        f.part(
+          [at[0] + Math.cos(a) * r, at[1] + 0.04, at[2] + Math.sin(a) * r],
+          [0, 0.7 + Math.random() * 1.4, 0],
+          0.5 + Math.random() * 0.4,
+          [1, 0.14, 0.45],
+          2.4,
+          0.05 + Math.random() * 0.05,
+          0.01,
+          -0.5,
+          0
+        )
+      }
+    } else if (q.kind >= K.grenade && q.kind <= K.shrapnel) {
+      const blink = Math.sin(q.t * (8 + q.t * 14)) > 0 ? 1 : 0.25
+      f.part(at, [0, 0, 0], 0.04, [1, 0.75, 0.12], 3 * blink, q.kind === K.shrapnel ? 0.1 : 0.15, 0.1, 0, 0)
+      if (q.kind !== K.shrapnel) add([2 * blink, 1.4 * blink, 0.2], 3)
+      if (go && !q.hover) {
+        q.next = 0.035
+        f.part(at, f.rnd(0.2), 0.4, [0.16, 0.15, 0.13], 0.32, 0.04, 0.16, -0.3, 1)
+      }
+    } else if (q.kind === K.crystal) {
+      const b = q.hover ? 0.7 + 0.3 * Math.sin(q.t * 5) : 1
+      q.o.scale.setScalar(q.hover ? Math.min(1.15, 0.5 + q.t * 5) : 0.6)
+      add([0.3 * b, 2.2 * b, 0.6 * b], 3.6)
+      if (go) {
+        q.next = q.hover ? 0.3 : 0.03
+        f.part(at, f.rnd(0.5), 0.5, [0.1, 1, 0.3], 1.8, 0.04, 0.008, 0, 0)
+      }
+    } else {
+      const k = q.hover ? Math.min(1, q.t * 4) : 0,
+        s = q.hover ? 0.2 + 0.4 * k + Math.sin(q.t * 30) * 0.012 : 0.16
+      q.o.scale.setScalar(s * (q.hover && q.t > 1.45 ? Math.max(0.1, 1 - (q.t - 1.45) * 3.6) : 1))
+      q.o.rotation.set(0.45, q.t * 2, 0.2)
+      add([2 + 2 * k, 1.1 + 1 * k, 0.35], 6 + 4 * k)
+      f.part(at, [0, 0, 0], 0.05, [1, 0.5, 0.12], 1.2 + k, 0.5 + 0.9 * k, 0.5 + 0.9 * k, 0, 0)
+      if (go) {
+        q.next = 0.02
+        const d = new V(Math.random() - 0.5, (Math.random() - 0.5) * 0.8, Math.random() - 0.5).normalize(),
+          R0 = q.hover ? 2 + Math.random() * 3.6 : 0.5,
+          sp = q.hover ? -R0 * 2.7 : 0.5
+        f.part(
+          [at[0] + d.x * R0, at[1] + d.y * R0, at[2] + d.z * R0],
+          [d.x * sp, d.y * sp, d.z * sp],
+          0.36,
+          [1, 0.6, 0.2],
+          2.6,
+          0.02,
+          0.012,
+          0,
+          q.hover ? 2 : 0
+        )
+      }
+    }
+  }
   /** Schot van een speler: mondingsvuur, stralen en inslagen */
   shot(id: number, me: boolean, w: number, alt: boolean, a: V3, ends: { p: V3; n: V3; hit: number }[]) {
-    const ac = this.actors.get(id)
+    const ac = this.actors.get(id),
+      col = WCOL
     let m = a
-    const col: V3[] = [
-      [0.75, 0.88, 1],
-      [1, 0.5, 0.15],
-      [1, 0.35, 0.1],
-      [0.12, 0.65, 1]
-    ]
-    const x = this.A.guns[w].geo.boundingBox!.max.x
-    if (me) {
-      this.fp.kick = [0.35, 1.1, 1.25, 1.2][w]
-      const f = this.fp.gun.matrix,
-        q = new V(x, 0.02, 0).applyMatrix4(f)
-      q.applyMatrix4(this.cam.matrixWorld)
-      const k = new V().subVectors(q, this.cam.position).multiplyScalar(0.75).add(this.cam.position)
-      m = [k.x, k.y, k.z]
-    } else if (ac && ac.mesh.visible) {
-      ac.recoil = 1
-      const q = new V(x, 0.02, 0).applyMatrix4(ac.gun.matrix)
-      m = [q.x, q.y, q.z]
+    if (me) this.fp.kick = [0.35, 1.1, 1.25, 1.2, 0.45, 1.1, 0.16, 0.95, 1.4][w]
+    else if (ac) ac.recoil = w === W.tether ? 0.2 : 1
+    if (me ? this.fp.wep === w : ac?.mesh.visible) m = this.muzzle(id, me) ?? a
+    if (w === W.tether) {
+      const e = ends[0]
+      this.fx.light(m, [0.9, 0.45, 2.2], 5, 0.13)
+      this.fx.part(m, [0, 0, 0], 0.1, [0.55, 0.3, 1], 2.4, 0.075, 0.05, 0, 0)
+      if (e) {
+        this.arc(m, e.p, [0.46, 0.18, 1], 0.15, 0.05)
+        if (e.hit >= 0) this.fx.sparks(e.p, [0, 0.4, 0], [0.7, 0.45, 1], 5, 4)
+        else if (e.n[0] || e.n[1] || e.n[2]) this.fx.impact(e.p, e.n, w)
+      }
+      return
     }
-    this.fx.light(m, [col[w][0] * 5, col[w][1] * 5, col[w][2] * 5], 7, 0.09)
+    const lk = w === W.cascade ? 1.8 : 5
+    this.fx.light(m, [col[w][0] * lk, col[w][1] * lk, col[w][2] * lk], 7, 0.09)
     this.fx.part(m, [0, 0, 0], 0.06, col[w], me ? 3 : 5, w ? 0.3 : 0.17, 0.12, 0, 3)
     this.fx.part(m, [0, 0, 0], 0.05, col[w], 3, w ? 0.28 : 0.16, 0.1, 0, 0)
-    if (w === 1 || w === 2) this.fx.many(3, () => this.fx.part(m, this.fx.rnd(0.6), 0.5, [0.12, 0.12, 0.12], 0.3, 0.08, 0.4, -0.5, 1))
+    if (w === W.payload || w === W.geode || w === 1 || w === 2)
+      this.fx.many(3, () => this.fx.part(m, this.fx.rnd(0.6), 0.5, [0.12, 0.12, 0.12], 0.3, 0.08, 0.4, -0.5, 1))
     ends.forEach((e, i) => {
       const from = alt && i > 0 && w === 3 ? ends[i - 1].p : m
       if (w === 3) {
@@ -1189,7 +1465,8 @@ export class Stage {
   }
   boom(p: V3, n: V3, w: number, alt: boolean) {
     if (w < 0) {
-      this.fx.sparks(p, n, [1, 0.5, 0.2], 14)
+      this.fx.sparks(p, n, w === -2 ? [1, 0.8, 0.2] : [1, 0.5, 0.2], w === -2 ? 26 : 14)
+      if (w === -2) this.fx.light(p, [4, 3, 0.8], 6, 0.2)
       return
     }
     if (w === 0) {
@@ -1198,7 +1475,38 @@ export class Stage {
       this.fx.sparks(p, n, [0.6, 0.85, 1], 24, 10)
       return
     }
-    this.fx.boom(p, n, alt ? 1.05 : 1)
+    if (w === W.cascade) {
+      this.fx.light(p, [4, 0.5, 1.7], 5, 0.18)
+      this.fx.part(p, [0, 0, 0], 0.14, [1, 0.2, 0.55], 4, 0.18, 0.62, 0, 0)
+      this.fx.sparks(p, n, [1, 0.25, 0.6], 9, 6)
+      if (n[0] || n[1] || n[2]) this.fx.decal(p, n, 0.16, 2, 6)
+      return
+    }
+    if (w === W.singularity) {
+      this.fx.light(p, [6, 3.3, 1.2], 16, 0.6)
+      this.fx.part(p, [0, 0, 0], 0.12, [1, 0.85, 0.6], 7, 0.3, 4.6, 0, 0)
+      this.fx.part(p, [0, 0, 0], 0.4, [1, 0.5, 0.14], 1.8, 0.8, 4.2, 0, 0)
+      this.fx.ring(p, [1, 0.62, 0.22], 24, 70, 0.45)
+      this.fx.sparks(p, [0, 0.2, 0], [1, 0.7, 0.3], 60, 20)
+    } else if (w === W.geode) {
+      this.fx.light(p, [0.6, 4.2, 1.2], 10, 0.35)
+      this.fx.part(p, [0, 0, 0], 0.12, [0.5, 1, 0.6], 4.5, 0.4, 2, 0, 0)
+      this.fx.many(46, () => {
+        const v = this.fx.rnd(8)
+        this.fx.part(
+          p,
+          [v[0] + n[0] * 5, v[1] + n[1] * 5 + 2, v[2] + n[2] * 5],
+          0.4 + Math.random() * 0.6,
+          [0.08, 1, 0.3],
+          3.2,
+          0.035,
+          0.01,
+          12,
+          2
+        )
+      })
+      this.fx.many(6, () => this.fx.part(p, this.fx.rnd(2), 0.8 + Math.random() * 0.5, [0.03, 0.09, 0.045], 0.6, 0.4, 1.5, -0.6, 1))
+    } else this.fx.boom(p, n, w === W.payload && alt ? 0.62 : alt ? 1.05 : 1)
     // schroeiplek op het dichtstbijzijnde vlak, niet in de lucht
     for (const d of [
       [-n[0] * 0.5, -n[1] * 0.5, -n[2] * 0.5],
@@ -1241,7 +1549,12 @@ export class Stage {
         [0.15, -0.165, -0.4],
         [0.155, -0.185, -0.36],
         [0.185, -0.215, -0.33],
-        [0.15, -0.17, -0.36]
+        [0.15, -0.17, -0.36],
+        [0.155, -0.185, -0.35],
+        [0.16, -0.19, -0.35],
+        [0.155, -0.18, -0.35],
+        [0.165, -0.2, -0.34],
+        [0.18, -0.185, -0.24]
       ][w],
       kb = f.kick * f.kick,
       dn = (1 - f.sw) * 0.32,
@@ -1250,7 +1563,8 @@ export class Stage {
         base[1] + by - dn - f.swayY * 0.5 - kb * 0.008 + Math.sin(this.time * 1.3) * 0.002,
         base[2] + kb * 0.075
       ),
-      pt = f.swayY * 0.8 + kb * [0.03, 0.1, 0.12, 0.13][w] - dn * 1.6 + charge * Math.sin(this.time * 70) * 0.012,
+      pt =
+        f.swayY * 0.8 + kb * [0.03, 0.1, 0.12, 0.13, 0.03, 0.11, 0.01, 0.1, 0.14][w] - dn * 1.6 + charge * Math.sin(this.time * 70) * 0.012,
       yw = f.swayX * 0.9 + 0.035,
       d = new V(-Math.sin(yw) * Math.cos(pt), Math.sin(pt), -Math.cos(yw) * Math.cos(pt)),
       u = new V(0, 1, 0).addScaledVector(d, -d.y).normalize()
@@ -1381,6 +1695,72 @@ function rocketGeo() {
       .reverse(),
     10
   ).rotateX(Math.PI / 2))
+}
+let ng: T.BufferGeometry | null = null,
+  gg: T.BufferGeometry | null = null
+/** Granaat: korte patroon met een kraag */
+function nadeGeo() {
+  return (ng ??= new T.LatheGeometry(
+    [
+      [0, -0.1],
+      [0.05, -0.1],
+      [0.055, -0.03],
+      [0.066, -0.02],
+      [0.066, 0.02],
+      [0.052, 0.03],
+      [0.046, 0.07],
+      [0, 0.105]
+    ].map(p => new T.Vector2(p[0], p[1])),
+    10
+  ).rotateX(Math.PI / 2))
+}
+/** Tros van vijf puntige kristallen op een vlak */
+function gemGeo() {
+  if (gg) return gg
+  const P: number[] = [],
+    N: number[] = []
+  for (const [tx, tz, h, w] of [
+    [0, 0, 0.42, 0.075],
+    [0.5, 0.15, 0.3, 0.055],
+    [-0.42, 0.35, 0.27, 0.05],
+    [-0.15, -0.55, 0.32, 0.055],
+    [0.45, -0.5, 0.2, 0.045]
+  ]) {
+    const d = new V(tx, 1, tz).normalize(),
+      a = new V(1, 0, 0).cross(d).normalize(),
+      b = new V().crossVectors(d, a),
+      ring = (y: number, k: number) =>
+        [0, 1, 2, 3, 4].map(i =>
+          d
+            .clone()
+            .multiplyScalar(y)
+            .addScaledVector(a, Math.cos(i * 1.2566) * w * k)
+            .addScaledVector(b, Math.sin(i * 1.2566) * w * k)
+        ),
+      lo = ring(-0.03, 0.7),
+      hi = ring(h * 0.7, 1),
+      top = d.clone().multiplyScalar(h),
+      tri = (x: T.Vector3, y: T.Vector3, z: T.Vector3) => {
+        const n = y.clone().sub(x).cross(z.clone().sub(x)).normalize(),
+          c = x.clone().add(y).add(z).divideScalar(3),
+          s = n.dot(c.sub(d.clone().multiplyScalar(c.dot(d)))) < 0
+        for (const q of s ? [x, z, y] : [x, y, z]) {
+          P.push(q.x, q.y, q.z)
+          N.push(s ? -n.x : n.x, s ? -n.y : n.y, s ? -n.z : n.z)
+        }
+      }
+    for (let i = 0; i < 5; i++) {
+      const j = (i + 1) % 5
+      tri(lo[i], lo[j], hi[j])
+      tri(lo[i], hi[j], hi[i])
+      tri(hi[i], hi[j], top)
+    }
+  }
+  gg = new T.BufferGeometry()
+  gg.setAttribute('position', new T.Float32BufferAttribute(P, 3))
+  gg.setAttribute('normal', new T.Float32BufferAttribute(N, 3))
+  gg.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array((P.length / 3) * 2), 2))
+  return gg
 }
 function discGeo() {
   if (dg) return dg

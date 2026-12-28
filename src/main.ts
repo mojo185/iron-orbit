@@ -12,7 +12,7 @@ import { Bots } from './sim/bots.ts'
 import { Collider, type LevelData } from './sim/collide.ts'
 import { type V3, clamp, dirOf, lerp, wrap } from './sim/math.ts'
 import { BTN } from './sim/move.ts'
-import { type Ev, type Player, RULES, WEAPONS, World, centerOf, eyeOf, rayBody } from './sim/world.ts'
+import { type Ev, K, type Player, RULES, W, WEAPONS, World, centerOf, eyeOf, rayBody } from './sim/world.ts'
 import { Ui, esc } from './ui/ui.ts'
 
 const LEVEL = level as unknown as LevelData,
@@ -269,6 +269,7 @@ class Game {
   clearStage() {
     for (const id of [...this.stage.actors.keys()]) this.stage.drop(id)
     for (const id of [...this.stage.projs.keys()]) this.stage.endProj(id)
+    this.stage.hooks.clear()
     for (const g of [...this.stage.gibs]) this.stage.unGib(g)
   }
   resume() {
@@ -457,8 +458,9 @@ class Game {
     switch (e.e) {
       case 'shot':
         if (seen) st.shot(e.p, e.p === me && !!this.me?.alive, e.w, e.alt, e.a, e.ends)
-        a.play(e.alt && e.w === 0 ? 'orb' : e.alt && e.w === 1 ? 'disc' : WEAPONS[e.w].id, (e.p === me ? 0.75 : 1) * quiet, at(e.p))
-        if (e.p === me) this.input.rumble([0.12, 0.7, 0.6, 0.8][e.w], 0.4, e.w ? 110 : 45)
+        a.play(e.alt ? (['orb', 'disc', , , 'field'][e.w] ?? WEAPONS[e.w].id) : WEAPONS[e.w].id, (e.p === me ? 0.75 : 1) * quiet, at(e.p))
+        if (e.p === me)
+          this.input.rumble([0.12, 0.7, 0.6, 0.8, 0.15, 0.6, 0.1, 0.5, 1][e.w], 0.4, [45, 110, 110, 110, 45, 110, 60, 110, 260][e.w])
         break
       case 'spawnProj':
         st.addProj(e.q.id, e.q.kind, e.q.pos, e.q.vel)
@@ -469,14 +471,49 @@ class Game {
         a.play('bounce', 0.7 * quiet, e.p)
         break
       case 'hover':
-        st.setProj(e.id, e.p, [0, 0, 0])
-        a.play('charge', 0.4 * quiet, e.p)
+        st.setProj(e.id, e.p, [0, 0, 0], e.n)
+        {
+          const k = st.projs.get(e.id)?.kind
+          a.play(
+            k === K.field ? 'field' : k === K.crystal ? 'stick' : k === K.hole ? 'hole' : 'charge',
+            (k === K.hole ? 1.2 : 0.5) * quiet,
+            e.p
+          )
+        }
+        break
+      case 'hook':
+        st.hooks.set(e.p, e.at)
+        a.play('hook', 0.6 * quiet, at(e.p))
+        break
+      case 'unhook':
+        st.hooks.delete(e.p)
+        break
+      case 'wave':
+        if (seen) st.wave(e.at)
+        a.play('wave', 1.1 * quiet, at(e.p))
+        break
+      case 'warn':
+        if (!this.demo) {
+          this.ui.message('Singularity over 10 seconden')
+          a.play('warn', 0.8)
+          a.say('Singularity in ten seconds')
+        }
+        break
+      case 'itemBack':
+        if (LEVEL.items[e.i].t === 'singularity') {
+          const p = LEVEL.items[e.i].p as V3
+          if (seen) st.fx.light([p[0], p[1] + 1, p[2]], [7, 4, 1.4], 12, 0.7)
+          a.play('hole', 0.9 * quiet, p)
+        }
         break
       case 'boom':
-        st.endProj(e.id)
+        if (st.endProj(e.id) === K.field) break
         if (seen) st.boom(e.p, e.n, e.w, e.alt)
-        if (e.w >= 0) {
-          a.play(e.w ? 'boom' : 'orb', quiet, e.p)
+        if (e.w === -2) a.play('bounce', quiet, e.p)
+        if (e.w === W.cascade) a.play('fizz', 0.5 * quiet, e.p)
+        else if (e.w >= 0) {
+          a.play(e.w === W.singularity ? 'implode' : e.w ? 'boom' : 'orb', quiet * (e.w === W.payload && e.alt ? 0.6 : 1), e.p)
+          if (e.w === W.geode) a.play('glass', 0.8 * quiet, e.p)
           const m = this.me
           if (m && e.w) {
             const d = Math.hypot(e.p[0] - m.body.pos[0], e.p[2] - m.body.pos[2])
@@ -491,7 +528,7 @@ class Game {
           a.play('tick', 0.5, undefined, 1 + Math.min(0.5, e.dmg / 120))
         }
         if (e.p === me) {
-          st.hurt = Math.min(1, st.hurt + 0.25 + e.dmg / 70)
+          st.hurt = Math.min(1, st.hurt + Math.min(0.25, e.dmg / 50) + e.dmg / 70)
           a.play('hurt', 0.8)
           this.input.rumble(0.5, 0.6, 120)
           if (e.by !== me && e.by >= 0) this.ui.hurt(wrap(Math.atan2(e.dir[0], e.dir[2]) - this.yaw) * -1)
@@ -502,6 +539,7 @@ class Game {
         const o = w.get(e.p),
           k = w.get(e.by)
         if (!o) break
+        st.hooks.delete(e.p)
         if (seen) {
           st.kill(e.p, e.gib, e.parts, e.dir, e.w, e.w)
           if (e.w >= 0 && S.gore !== 'uit') {
@@ -533,6 +571,7 @@ class Game {
           a.play('spawn', 0.5)
         } else if (!this.demo) a.play('spawn', 0.4, e.at)
         this.prev.delete(e.p)
+        st.hooks.delete(e.p)
         if (seen) {
           st.fx.light([e.at[0], e.at[1] + 1, e.at[2]], [1, 2, 4], 6, 0.4)
           st.fx.many(24, () =>

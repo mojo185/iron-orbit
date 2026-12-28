@@ -4,13 +4,14 @@ from mathutils import Vector as V
 MODE = sys.argv[1]; Q = float(sys.argv[2]) if len(sys.argv) > 2 else 1
 bpy.ops.wm.open_mainfile(filepath='/tmp/out/arena.blend'); S = bpy.context.scene; C = S.collection; A = bpy.data.objects['arena']; K = bpy.data.objects['crane']
 LAYERS = ['floor', 'deck', 'wall', 'steel', 'dark', 'hull', 'hullred', 'yellow', 'conc', 'green', 'haz']
-ALB = dict(floor=(.17,.17,.17), deck=(.17,.17,.18), wall=(.15,.18,.20), steel=(.16,.18,.20), dark=(.07,.075,.085), hull=(.27,.23,.19), hullred=(.19,.095,.07), yellow=(.38,.23,.06), conc=(.25,.26,.26), green=(.12,.19,.17), haz=(.24,.17,.07))
+ALB = dict(floor=(.09,.09,.095), deck=(.11,.105,.10), wall=(.12,.15,.18), steel=(.10,.115,.13), dark=(.05,.055,.06), hull=(.12,.10,.085), hullred=(.10,.055,.045), yellow=(.27,.17,.05), conc=(.17,.175,.18), green=(.08,.13,.115), haz=(.20,.14,.055))
+FAST = os.environ.get('SNEL')
 conv = lambda p: V((p[0], -p[2], p[1]))
 def color(o):
     me = o.data; a = me.attributes.new('alb', 'FLOAT_COLOR', 'FACE'); la = np.empty(len(me.polygons), 'i4'); me.attributes['lay'].data.foreach_get('value', la); T = np.array([(*ALB[l], 1) for l in LAYERS], 'f4'); a.data.foreach_set('color', T[la].ravel())
 color(A); color(K)
 m = bpy.data.materials.new('m'); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); L = t.links.new; N = t.nodes.new
-o = N('ShaderNodeOutputMaterial'); d = N('ShaderNodeBsdfDiffuse'); at = N('ShaderNodeAttribute'); at.attribute_name = 'alb'; L(at.outputs[0], d.inputs[0]); e = N('ShaderNodeEmission'); em = N('ShaderNodeAttribute'); em.attribute_name = 'emi'; L(em.outputs[0], e.inputs[0]); e.inputs[1].default_value = 7; ad = N('ShaderNodeAddShader'); L(d.outputs[0], ad.inputs[0]); L(e.outputs[0], ad.inputs[1]); L(ad.outputs[0], o.inputs[0])
+o = N('ShaderNodeOutputMaterial'); d = N('ShaderNodeBsdfDiffuse'); at = N('ShaderNodeAttribute'); at.attribute_name = 'alb'; L(at.outputs[0], d.inputs[0]); e = N('ShaderNodeEmission'); em = N('ShaderNodeAttribute'); em.attribute_name = 'emi'; L(em.outputs[0], e.inputs[0]); e.inputs[1].default_value = 9; ad = N('ShaderNodeAddShader'); L(d.outputs[0], ad.inputs[0]); L(e.outputs[0], ad.inputs[1]); L(ad.outputs[0], o.inputs[0])
 ge = N('ShaderNodeNewGeometry'); off = N('ShaderNodeVectorMath'); off.operation = 'ADD'; off.inputs[1].default_value = (0, 0, 0); L(ge.outputs['Normal'], off.inputs[0]); nn = N('ShaderNodeVectorMath'); nn.operation = 'NORMALIZE'; L(off.outputs[0], nn.inputs[0]); L(nn.outputs[0], d.inputs['Normal'])
 for x in (A, K): x.data.materials.clear(); x.data.materials.append(m)
 def light(kind, p, to, k, c, size=1, sy=None, spread=180):
@@ -20,19 +21,21 @@ def light(kind, p, to, k, c, size=1, sy=None, spread=180):
     if kind == 'SUN': l.angle = .012
     if kind == 'POINT': l.shadow_soft_size = size
     q = bpy.data.objects.new('l', l); C.objects.link(q); p, to = conv(p), conv(to); q.location = p; q.rotation_euler = (to - p).to_track_quat('-Z', 'Y').to_euler(); q.visible_camera = False
-light('SUN', (60, 27, -14), (0, 0, 2), 22, (1, .88, .72))
-light('AREA', (33, 8, 0), (0, 3, 0), 5200, (1, .90, .78), 24, 13)      # hemelgloed door de dokopening
-for x in (-20, 0, 18): light('AREA', (x, 16, 0), (x, 0, 0), 900, (.55, .72, 1), 12, 26)
+# weinig vullicht: de hal is donker, met harde zon door de dokopening en warme plekken bij lampen en ramen
+light('SUN', (60, 27, -14), (0, 0, 2), 36, (1, .90, .76))
+light('AREA', (33, 8, 0), (0, 3, 0), 2300, (1, .92, .82), 24, 13)      # hemelgloed door de dokopening
+for x in (-20, 0, 18): light('AREA', (x, 16, 0), (x, 0, 0), 760, (.46, .66, 1), 12, 26)
 for x in (-20, -4, 12):
-    for z in (-9, 9): light('AREA', (x, 15.5, z), (x, 0, z), 850, (1, .74, .46), 1.1, spread=120)
+    for z in (-9, 9): light('AREA', (x, 15.5, z), (x, 0, z), 1050, (1, .72, .42), 1.1, spread=95)
 for s in (1, -1):
-    for x in range(-22, 28, 12): light('AREA', (x, 3.6, s * 17.5), (x, 0, s * 17.5), 210, (1, .74, .45), 1.6, .4)
-    for x in range(-24, 28, 12): light('AREA', (x, 9.0, s * 18.4), (x, 5, s * 18.4), 150, (.75, .88, 1), 1.6, .4)
-for z in (-10, 0, 10): light('AREA', (-26.4, 3.6, z), (-26.4, 0, z), 210, (.7, .86, 1), .4, 1.6)
-for x in (-10, 0, 10): light('AREA', (x, 4.0, 0), (x, 0, 0), 230, (1, .42, .12) if x else (1, .74, .45), 1.4, .3)
-light('AREA', (-26, 14, 0), (-26, 9.5, 0), 420, (.75, .88, 1), 3); light('POINT', (24, 3, 0), (0, 0, 0), 160, (1, .5, .2), .3); light('POINT', (37, 3.4, 0), (0, 0, 0), 330, (1, .84, .68), .5)
+    for x in range(-22, 28, 12): light('AREA', (x, 3.6, s * 17.5), (x, 0, s * 17.5), 330, (1, .66, .34), 1.6, .4)
+    for x in range(-24, 28, 12): light('AREA', (x, 9.0, s * 18.4), (x, 5, s * 18.4), 170, (.72, .86, 1) if x % 24 else (1, .70, .40), 1.6, .4)
+for z in (-10, 0, 10): light('AREA', (-26.4, 3.6, z), (-26.4, 0, z), 320, (.66, .84, 1), .4, 1.6)
+for x in (-10, 0, 10): light('AREA', (x, 4.0, 0), (x, 0, 0), 360, (1, .38, .10) if x else (1, .70, .40), 1.4, .3)
+light('AREA', (-26, 14, 0), (-26, 9.5, 0), 320, (.75, .88, 1), 3); light('POINT', (24, 3, 0), (0, 0, 0), 130, (1, .5, .2), .3); light('POINT', (37, 3.4, 0), (0, 0, 0), 280, (1, .84, .68), .5)
+light('POINT', (.2, 6.2, 0), (0, 0, 0), 45, (1, .62, .16), .3)
 for q in json.load(open(os.path.dirname(os.path.abspath(__file__)) + '/../../level/drydock9.json'))['pads']: p = q['p']; light('AREA', (p[0], p[1] + .3, p[2]), (p[0], p[1] + 5, p[2]), 90, (.6, 1, .8), 1.4)
-w = bpy.data.worlds.new('w'); S.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.012, .016, .024, 1)
+w = bpy.data.worlds.new('w'); S.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.006, .008, .013, 1)
 S.render.engine = 'CYCLES'; cy = S.cycles; cy.device = 'CPU'; cy.max_bounces = 6; cy.diffuse_bounces = 5; cy.sample_clamp_indirect = 6; cy.use_denoising = False; cy.use_fast_gi = False
 OIDN = '/tmp/oidn/bin/oidnDenoise'
 def denoise(a, tag):
@@ -44,7 +47,7 @@ def bake(o, size, spp, h=None, margin=6):
     bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); bpy.context.view_layer.objects.active = o; S.render.bake.margin = margin; S.render.bake.use_pass_direct = S.render.bake.use_pass_indirect = True; S.render.bake.use_pass_color = False
     bpy.ops.object.bake(type='DIFFUSE'); a = np.empty(size * (h or size) * 4, 'f4'); im.pixels.foreach_get(a); t.nodes.remove(n); return a.reshape(h or size, size, 4)[..., :3].copy()
 if MODE == 'lm':
-    a = bake(A, 2048, int(72 * Q)); np.save('/tmp/out/lm.npy', denoise(a, 'lm'))
+    a = bake(A, 1024 if FAST else 2048, int(72 * Q)); np.save('/tmp/out/lm.npy', denoise(a, 'lm'))
 if MODE == 'dir':
     k = .75; R = []
     for i in range(4):

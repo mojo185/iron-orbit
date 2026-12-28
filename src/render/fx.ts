@@ -2,6 +2,18 @@
 import * as T from 'three'
 import type { V3 } from '../sim/math.ts'
 import { BEAM_FS, BEAM_VS, DECAL_FS, DECAL_VS, PART_FS, PART_VS } from './shaders.ts'
+/** Lichtkleur per wapen, in volgorde van de wapenlijst */
+export const WCOL: V3[] = [
+  [0.75, 0.88, 1],
+  [1, 0.5, 0.15],
+  [1, 0.35, 0.1],
+  [0.12, 0.65, 1],
+  [1, 0.12, 0.42],
+  [1, 0.72, 0.12],
+  [0.42, 0.18, 1],
+  [0.1, 1, 0.28],
+  [1, 0.55, 0.12]
+]
 const quad = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
   ix = [0, 1, 2, 0, 2, 3]
 class Ring {
@@ -84,7 +96,7 @@ export class Fx {
         ...o
       })
     this.decals = new Ring(q > 1 ? 160 : q ? 90 : 50, ['aP', 'aN', 'aS'], mk(DECAL_VS, DECAL_FS), 1)
-    this.beams = new Ring(48, ['aA', 'aB', 'aC'], mk(BEAM_VS, BEAM_FS), 3)
+    this.beams = new Ring(128, ['aA', 'aB', 'aC'], mk(BEAM_VS, BEAM_FS), 3)
     this.parts = new Ring(q > 1 ? 1600 : q ? 800 : 450, ['aP', 'aV', 'aC', 'aS'], mk(PART_VS, PART_FS), 4)
     scene.add(this.decals.mesh, this.beams.mesh, this.parts.mesh)
   }
@@ -133,13 +145,9 @@ export class Fx {
     })
   }
   impact(p: V3, n: V3, w: number) {
-    const c: V3[] = [
-      [0.8, 0.9, 1],
-      [1, 0.45, 0.12],
-      [1, 0.3, 0.1],
-      [0.2, 0.75, 1]
-    ]
+    const c = WCOL
     this.sparks(p, n, c[w], w === 3 ? 22 : w === 1 ? 4 : 6)
+    if (w === 6 && Math.random() < 0.6) return
     this.part(p, [0, 0, 0], 0.12, c[w], 3, w === 3 ? 0.5 : 0.16, 0.05, 0, 0)
     this.part(
       [p[0] + n[0] * 0.05, p[1] + n[1] * 0.05, p[2] + n[2] * 0.05],
@@ -191,6 +199,24 @@ export class Fx {
     this.many(6, () => {
       const v = this.rnd(7)
       this.part(p, [v[0], Math.abs(v[1]) + 3, v[2]], 0.7 + Math.random() * 0.5, [0.03, 0.028, 0.025], 1, 0.05, 0.04, 18, 4)
+    })
+  }
+  /** Kring van deeltjes die over het vlak met normaal n naar buiten schiet */
+  ring(p: V3, c: V3, sp: number, cnt: number, life: number, up = 0) {
+    this.many(cnt, i => {
+      const a = (i / cnt) * 6.283 * (this.q > 1 ? 1 : 2.9) + Math.random() * 0.2,
+        k = sp * (0.9 + Math.random() * 0.2)
+      this.part(
+        p,
+        [Math.cos(a) * k, up + (Math.random() - 0.5) * sp * 0.12, Math.sin(a) * k],
+        life * (0.8 + Math.random() * 0.4),
+        c,
+        3,
+        0.022,
+        0.05,
+        0,
+        2
+      )
     })
   }
   bleed(p: V3, d: V3, k: number) {

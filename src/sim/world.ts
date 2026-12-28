@@ -22,10 +22,23 @@ export type Fire = {
   hover?: number
   life?: number
   wall?: number
+  /** Munitie per schot, aantal brokstukken, meeste tegelijk, trekkracht */
+  use?: number
+  pieces?: number
+  max?: number
+  pull?: number
 }
 export type Weapon = { id: string; name: string; color: string; ammo: number; maxAmmo: number; range: number; fire: Fire; alt: Fire }
 export const WEAPONS = R.weapons as unknown as Weapon[]
-export const PROJ = ['orb', 'disc', 'rocket', 'mine']
+export const PROJ = ['orb', 'disc', 'rocket', 'mine', 'plasma', 'field', 'grenade', 'cluster', 'shrapnel', 'crystal', 'hole']
+export const K = { orb: 0, disc: 1, rocket: 2, mine: 3, plasma: 4, field: 5, grenade: 6, cluster: 7, shrapnel: 8, crystal: 9, hole: 10 }
+/** Zwaartekracht per soort projectiel */
+export const FALL = [0, 0, 0, 0, 0, 16, 18, 18, 18, 7, 0]
+export const W = { static: 0, shard: 1, comet: 2, longwave: 3, cascade: 4, payload: 5, tether: 6, geode: 7, singularity: 8 }
+/** Wapens die een lichaam uiteen kunnen blazen */
+const BLAST = [W.comet, W.payload, W.geode]
+/** Volgorde waarin een beter wapen vanzelf in de hand komt */
+const RANK = [0, 4, 8, 6, 5, 7, 3, 2, 9]
 export type Player = {
   id: number
   name: string
@@ -65,7 +78,7 @@ export type Ev =
   | { e: 'shot'; p: number; w: number; alt: boolean; a: V3; ends: { p: V3; n: V3; hit: number }[] }
   | { e: 'spawnProj'; q: Proj }
   | { e: 'bounce'; id: number; p: V3; v: V3 }
-  | { e: 'hover'; id: number; p: V3 }
+  | { e: 'hover'; id: number; p: V3; n?: V3 }
   | { e: 'boom'; id: number; p: V3; w: number; alt: boolean; n: V3 }
   | { e: 'hurt'; p: number; by: number; dmg: number; at: V3; dir: V3; part: Part }
   | { e: 'kill'; p: number; by: number; w: number; part: Part; dir: V3; gib: boolean; parts: Part[]; at: V3 }
@@ -75,6 +88,10 @@ export type Ev =
   | { e: 'jump' | 'dodge' | 'charge'; p: number }
   | { e: 'land'; p: number; v: number }
   | { e: 'pad'; p: number; i: number }
+  | { e: 'hook'; p: number; at: V3 }
+  | { e: 'unhook'; p: number }
+  | { e: 'wave'; p: number; at: V3 }
+  | { e: 'warn'; i: number }
   | { e: 'say'; k: string; p: number; n?: number }
   | { e: 'end'; by: number }
   | { e: 'start' }
@@ -90,6 +107,8 @@ export const muzzleOf = (p: Player): V3 => {
   return add(mad(e, r, 0.16), [0, -0.14, 0])
 }
 export const emptyCmd = (): Cmd => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, btn: 0, wep: 0 })
+const itemRule = (t: string) => (R.items as Record<string, { respawn: number; first?: number; warn?: number }>)[t]
+const firstWait = (t: string) => itemRule(t)?.first ?? 0
 export class World {
   col: Collider
   time = 0
@@ -111,7 +130,7 @@ export class World {
     this.rng = new Rng(seed)
     this.mode = { ...R.modes.ffa, minutes: minutes ?? R.modes.ffa.minutes, score: score ?? R.modes.ffa.score }
     this.left = this.mode.minutes * 60
-    this.items = level.items.map(i => ({ t: i.t, p: [i.p[0], i.p[1], i.p[2]] as V3, wait: 0 }))
+    this.items = level.items.map(i => ({ t: i.t, p: [i.p[0], i.p[1], i.p[2]] as V3, wait: firstWait(i.t) }))
   }
   addPlayer(name: string, team: number, bot = -1): Player {
     let id = 0
@@ -220,7 +239,7 @@ export class World {
     this.left = this.mode.minutes * 60
     this.first = this.warned = false
     this.projs = []
-    for (const i of this.items) i.wait = 0
+    for (const i of this.items) i.wait = firstWait(i.t)
     for (const p of this.players) {
       p.score = p.deaths = p.streak = 0
       p.alive = false
@@ -247,11 +266,13 @@ export class World {
     if (this.ended > 0) c = { ...c, mx: 0, mz: 0, btn: 0 }
     p.yaw = c.yaw
     p.pitch = clamp(c.pitch, -1.5, 1.5)
-    const ev = move(p.body, c, this.col, dt)
+    const ev = move(p.body, c, this.col, dt, p.wep === W.tether)
     if (ev.jump) this.events.push({ e: 'jump', p: p.id })
     if (ev.dodge) this.events.push({ e: 'dodge', p: p.id })
     if (ev.land! > 7) this.events.push({ e: 'land', p: p.id, v: ev.land! })
     if (ev.pad !== undefined) this.events.push({ e: 'pad', p: p.id, i: ev.pad })
+    if (ev.hook) this.events.push({ e: 'hook', p: p.id, at: ev.hook })
+    if (ev.unhook) this.events.push({ e: 'unhook', p: p.id })
     p.hist.push(this.tick, p.body.pos[0], p.body.pos[1], p.body.pos[2])
     if (p.hist.length > 4 * 24) p.hist.splice(0, 4)
     if (p.body.pos[1] < this.col.data.killY) {
@@ -275,7 +296,12 @@ export class World {
     } else if (alt && w.alt.proj === 'mine' && !p.altHeld && this.projs.some(q => q.owner === p.id && q.kind === 3)) {
       for (const q of this.projs.filter(q => q.owner === p.id && q.kind === 3)) this.explode(q, [0, 1, 0])
       p.cool = Math.max(p.cool, 0.35)
-    } else if (p.cool <= 0 && (fire || (alt && (w.alt.proj !== 'mine' || !p.altHeld)))) {
+    } else if (alt && w.alt.kind === 'detonate') {
+      if (!p.altHeld) {
+        for (const q of this.projs.filter(q => q.owner === p.id && q.kind === K.crystal)) this.explode(q, [0, 1, 0])
+        p.cool = Math.max(p.cool, w.alt.interval)
+      }
+    } else if (p.cool <= 0 && (fire || (alt && w.alt.kind !== 'hook' && (w.alt.proj !== 'mine' || !p.altHeld)))) {
       if (p.ammo[p.wep] === 0) {
         this.best(p)
       } else if (!fire && w.alt.charge) {
@@ -289,7 +315,7 @@ export class World {
     this.pickup(p)
   }
   best(p: Player) {
-    for (const i of [2, 3, 1, 0])
+    for (const i of WEAPONS.map((_, i) => i).sort((a, b) => (RANK[b] % 9) - (RANK[a] % 9)))
       if (p.has[i] && p.ammo[i] !== 0) {
         p.last = p.wep
         p.wep = i
@@ -299,7 +325,7 @@ export class World {
   }
   shoot(p: Player, w: Weapon, f: Fire, alt: boolean) {
     const wi = WEAPONS.indexOf(w)
-    if (p.ammo[wi] > 0) p.ammo[wi]--
+    if (p.ammo[wi] > 0) p.ammo[wi] = Math.max(0, p.ammo[wi] - (f.use ?? 1))
     p.cool = Math.max(p.cool, f.interval)
     p.protect = 0
     const eye = eyeOf(p),
@@ -322,9 +348,18 @@ export class World {
         alt,
         wep: wi
       }
-      this.projs.push(q)
-      this.events.push({ e: 'spawnProj', q: { ...q, pos: [...q.pos], vel: [...q.vel] } })
+      if (FALL[q.kind]) q.vel[1] += 2.2
+      this.launch(q)
+      if (f.max && !this.ghost) {
+        const own = this.projs.filter(x => x.owner === p.id && x.kind === q.kind)
+        if (own.length > f.max) this.explode(own[0], [0, 1, 0])
+      }
       this.events.push({ e: 'shot', p: p.id, w: wi, alt, a: m, ends: [] })
+      return
+    }
+    if (f.kind === 'wave') {
+      this.events.push({ e: 'shot', p: p.id, w: wi, alt, a: mz, ends: [] })
+      this.wave(p, f)
       return
     }
     const ends: { p: V3; n: V3; hit: number }[] = [],
@@ -365,6 +400,30 @@ export class World {
     for (const [o, q] of dmg) {
       const vol = q.n > 5
       this.damage(o, p, f.damage * q.n, d, (f.knock ?? 0) * q.n, wi, q.at, q.part, vol)
+    }
+  }
+  launch(q: Proj) {
+    this.projs.push(q)
+    this.events.push({ e: 'spawnProj', q: { ...q, pos: [...q.pos], vel: [...q.vel] } })
+  }
+  /** Drukgolf: duwt iedereen weg en doet zelf geen schade; wie daardoor valt telt voor de schutter */
+  wave(p: Player, f: Fire) {
+    const c = centerOf(p)
+    this.events.push({ e: 'wave', p: p.id, at: c })
+    if (this.ghost) return
+    for (const o of this.players) {
+      if (o === p || !o.alive || o.protect > 0) continue
+      const t = centerOf(o),
+        l = dist(c, t)
+      if (l > f.radius! || !this.col.clear(c, t)) continue
+      const k = f.knock! * (1 - (l / f.radius!) * 0.55),
+        d = norm(sub(t, c))
+      o.body.vel = [o.body.vel[0] + d[0] * k, Math.max(o.body.vel[1], 0) + Math.max(d[1] * k, 7), o.body.vel[2] + d[2] * k]
+      o.body.ground = false
+      o.body.coyote = 0
+      o.body.hookT = Math.min(o.body.hookT, 0)
+      o.lastBy = p.id
+      o.hurtT = 0
     }
   }
   /** Straal tegen muren en spelers; lag > 0 zet doelen terug naar waar de schutter ze zag */
@@ -413,7 +472,7 @@ export class World {
     if (by && !self) o.lastBy = by.id
     this.events.push({ e: 'hurt', p: o.id, by: by ? by.id : -1, dmg: Math.round(dmg), at, dir, part })
     if (o.health <= 0) {
-      const gib = -o.health > R.gibOverkill || (gibby && o.health < -8 && w === 2)
+      const gib = -o.health > R.gibOverkill || w === W.singularity || w === W.tether || (gibby && o.health < -8 && BLAST.includes(w))
       this.kill(o, by ? by.id : -1, w, part, dir, gib, this.severed(w, part, -o.health, gibby))
     }
   }
@@ -421,16 +480,16 @@ export class World {
   severed(w: number, part: Part, over: number, close: boolean): Part[] {
     const limbs: Part[] = ['armL', 'armR', 'legL', 'legR'],
       out = new Set<Part>()
-    if (w === 1) {
+    if (w === W.shard) {
       if (part !== 'torso') out.add(part)
       if (close) {
         out.add(this.rng.pick(limbs))
         if (over > 15) out.add(this.rng.pick(limbs))
       } else if (part === 'torso' && over > 10) out.add(this.rng.pick(limbs))
-    } else if (w === 2) {
+    } else if (BLAST.includes(w)) {
       out.add(this.rng.pick(limbs))
       if (over > 12) out.add(this.rng.pick(limbs))
-    } else if (w === 3) out.add(part === 'torso' ? this.rng.pick(limbs) : part)
+    } else if (w === W.longwave || w === W.cascade) out.add(part === 'torso' ? this.rng.pick(limbs) : part)
     else if (w === 0 && over > 20 && part !== 'torso') out.add(part)
     return [...out]
   }
@@ -469,15 +528,25 @@ export class World {
       if (q.t > f.life!) this.explode(q, [0, 1, 0])
       return
     }
+    const owner = this.get(q.owner) ?? null
+    if (q.kind >= K.field && !len(q.vel) && q.kind < K.grenade) return this.stepField(q, f, owner, dt)
+    if (q.kind === K.crystal && !len(q.vel)) return this.stepCrystal(q, f)
+    if (q.kind === K.hole && !len(q.vel)) return this.stepHole(q, f, owner, dt)
+    if (q.kind >= K.grenade && q.kind <= K.shrapnel && q.t > f.life!) {
+      if (q.kind === K.cluster) this.split(q, f)
+      else this.explode(q, [0, 1, 0])
+      return
+    }
+    if (q.kind === K.hole && q.t > 1.6) return this.stick(q)
     if (q.t > 6) {
       this.gone(q)
       return
     }
+    if (!len(q.vel)) return
+    q.vel[1] -= FALL[q.kind] * dt
     const sp = len(q.vel)
-    if (!sp) return
     const d = mul(q.vel, 1 / sp)
     let go = sp * dt
-    const owner = this.get(q.owner) ?? null
     for (let it = 0; it < 3 && go > 0; it++) {
       const r = this.trace(q.pos, d, go, q.t < 0.25 || q.kind !== 1 ? owner : null)
       if (r.player) {
@@ -488,7 +557,10 @@ export class World {
           return
         }
         q.pos = r.p
-        this.explode(q, r.n, r.player, r.part)
+        if (q.kind === K.field) this.drop(q, r.player.body.pos)
+        else if (q.kind === K.cluster) this.split(q, f)
+        else if (q.kind === K.hole) this.stick(q)
+        else this.explode(q, r.n, r.player, r.part)
         return
       }
       q.pos = r.p
@@ -510,9 +582,103 @@ export class World {
         q.t = f.hover!
         return
       }
+      if (q.kind === K.field) return this.drop(q, mad(q.pos, r.n, 0.2))
+      if (q.kind === K.crystal) {
+        q.pos = mad(q.pos, r.n, 0.04)
+        q.vel = [...r.n]
+        return this.stick(q, r.n)
+      }
+      if (q.kind === K.hole) {
+        q.pos = mad(q.pos, r.n, 0.9)
+        return this.stick(q)
+      }
+      if (q.kind >= K.grenade) {
+        const vn = dot(q.vel, r.n)
+        // stuiteren met verlies; te traag op een vloer betekent blijven liggen
+        q.vel = mul(mad(q.vel, r.n, -1.48 * vn), 0.78)
+        q.pos = mad(q.pos, r.n, 0.09)
+        if (r.n[1] > 0.6 && len(q.vel) < 2.2) q.vel = [0, 0, 0]
+        this.events.push({ e: 'bounce', id: q.id, p: [...q.pos], v: [...q.vel] })
+        return
+      }
       q.pos = mad(q.pos, r.n, 0.05)
       this.explode(q, r.n)
       return
+    }
+  }
+  /** Projectiel komt tot rust en begint aan zijn tweede leven (veld, kristal of zwart gat) */
+  stick(q: Proj, n?: V3) {
+    q.vel = [0, 0, 0]
+    q.t = 0
+    this.events.push({ e: 'hover', id: q.id, p: [...q.pos], ...(n ? { n: [...n] as V3 } : {}) })
+  }
+  /** Plasmaveld: zakt naar de vloer onder de inslag */
+  drop(q: Proj, at: V3) {
+    const g = this.col.ray([at[0], at[1] + 0.3, at[2]], [0, -14, 0], h2)
+    if (g.t >= 1) return this.gone(q)
+    q.pos = [at[0], at[1] + 0.3 - 14 * g.t + 0.05, at[2]]
+    this.stick(q)
+  }
+  stepField(q: Proj, f: Fire, owner: Player | null, dt: number) {
+    if (q.t > f.life!) return this.gone(q)
+    // vier keer per seconde schade, zodat er niet elke stap een bericht de lijn op gaat
+    if (Math.floor(q.t * 4) === Math.floor((q.t - dt) * 4)) return
+    for (const o of [...this.players]) {
+      const p = o.body.pos
+      if (!o.alive || Math.hypot(p[0] - q.pos[0], p[2] - q.pos[2]) > f.radius! + 0.3 || p[1] - q.pos[1] > 1.3 || q.pos[1] - p[1] > 1)
+        continue
+      this.damage(o, owner, f.damage / 4, [0, 1, 0], 0, q.wep, [p[0], p[1] + 0.4, p[2]], this.rng.next() < 0.5 ? 'legL' : 'legR')
+    }
+  }
+  stepCrystal(q: Proj, f: Fire) {
+    if (q.t > f.life!) return this.explode(q, [0, 1, 0])
+    if (q.t < 0.4 || (this.tick + q.id) % 3) return
+    for (const o of this.players)
+      if (o.alive && o.id !== q.owner && o.protect <= 0 && dist(centerOf(o), q.pos) < 2.2 && this.col.clear(q.pos, centerOf(o)))
+        return this.explode(q, [0, 1, 0])
+  }
+  /** Zwart gat: trekt iedereen naar het midden en klapt daarna dicht */
+  stepHole(q: Proj, f: Fire, owner: Player | null, dt: number) {
+    if (q.t > f.life!) return this.explode(q, [0, 1, 0])
+    for (const o of this.players) {
+      if (!o.alive || o.protect > 0) continue
+      const c = centerOf(o),
+        l = dist(c, q.pos)
+      if (l > f.radius! || l < 0.3 || !this.col.clear(q.pos, c)) continue
+      const k = f.pull! * (1.15 - (l / f.radius!) * 0.55) * (o === owner ? 0.5 : 1) * dt,
+        d = mul(sub(q.pos, c), 1 / l),
+        v = o.body.vel
+      for (let i = 0; i < 3; i++) v[i] = clamp(v[i] + d[i] * k, -13, 13)
+      if (o.body.ground && o !== owner) {
+        v[1] = Math.max(v[1], 2.4)
+        o.body.ground = false
+      }
+      o.body.hookT = Math.min(o.body.hookT, 0)
+      if (o !== owner && owner) {
+        o.lastBy = owner.id
+        o.hurtT = Math.min(o.hurtT, 0.5)
+      }
+    }
+  }
+  /** Splintergranaat valt uiteen */
+  split(q: Proj, f: Fire) {
+    this.projs = this.projs.filter(x => x !== q)
+    this.events.push({ e: 'boom', id: q.id, p: [...q.pos], w: -2, alt: true, n: [0, 1, 0] })
+    const a0 = this.rng.next() * 6.283
+    for (let i = 0; i < f.pieces!; i++) {
+      const a = a0 + (i / f.pieces!) * 6.283,
+        s = 5 + this.rng.next() * 2.5
+      this.launch({
+        id: this.nextId++,
+        kind: K.shrapnel,
+        owner: q.owner,
+        pos: mad(q.pos, [0, 1, 0], 0.1),
+        vel: [Math.cos(a) * s + q.vel[0] * 0.25, 5 + this.rng.next() * 2, Math.sin(a) * s + q.vel[2] * 0.25],
+        t: this.rng.next() * 0.3,
+        bounces: 0,
+        alt: true,
+        wep: q.wep
+      })
     }
   }
   gone(q: Proj, p: V3 = q.pos) {
@@ -531,6 +697,7 @@ export class World {
       this.damage(direct, owner, f.damage, d, f.knock!, q.wep, q.pos, part!, true)
     }
     const rad = f.radius!
+    if (!rad) return
     for (const o of [...this.players]) {
       if (o === direct || !o.alive) continue
       const c = centerOf(o),
@@ -542,7 +709,7 @@ export class World {
         ds = dist(near, q.pos)
       if (ds > rad) continue
       if (!this.col.clear(q.pos, c) && !this.col.clear(q.pos, eyeOf(o))) continue
-      const k = 1 - ds / rad,
+      const k = q.kind === K.hole ? Math.min(1, 1.45 * (1 - ds / rad)) : 1 - ds / rad,
         self = o === owner
       let dir = sub(c, q.pos)
       if (self) dir = [dir[0] * 0.8, Math.max(dir[1], 0.8), dir[2] * 0.8]
@@ -568,7 +735,7 @@ export class World {
         b = p.body.pos
       if (Math.abs(b[0] - d[0]) > 1.05 || Math.abs(b[2] - d[2]) > 1.05 || b[1] - d[1] > 1.4 || d[1] - b[1] > 1.6) continue
       if (this.take(p, it)) {
-        it.wait = (R.items as Record<string, { respawn: number }>)[it.t].respawn
+        it.wait = itemRule(it.t).respawn
         this.events.push({ e: 'item', i, p: p.id })
       }
     }
@@ -595,7 +762,7 @@ export class World {
     const had = p.has[w]
     p.has[w] = true
     p.ammo[w] = Math.min(WEAPONS[w].maxAmmo, p.ammo[w] + WEAPONS[w].ammo)
-    if (!had && p.wep < w && p.charge <= 0) {
+    if (!had && RANK[p.wep] < RANK[w] && p.charge <= 0) {
       p.last = p.wep
       p.wep = w
       p.cool = Math.max(p.cool, 0.22)
@@ -606,6 +773,8 @@ export class World {
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i]
       if (it.wait > 0) {
+        const wr = itemRule(it.t).warn
+        if (wr && it.wait > wr && it.wait - dt <= wr) this.events.push({ e: 'warn', i })
         it.wait -= dt
         if (it.wait <= 0) {
           it.wait = 0

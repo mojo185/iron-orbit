@@ -25,7 +25,7 @@ export type Assets = {
   pilots: Model[]
   bytes: number
 }
-export const GUNS = ['static', 'shard', 'comet', 'longwave'],
+export const GUNS = ['static', 'shard', 'comet', 'longwave', 'cascade', 'payload', 'tether', 'geode', 'singularity'],
   PILOTS = ['breaker', 'relay']
 const B = import.meta.env.BASE_URL + 'a/'
 export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: number) => void): Promise<Assets> {
@@ -129,8 +129,8 @@ export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: num
     saturn: st,
     noise: noiseTex(),
     probe: { G: pj, d: probes(pi, pj) },
-    guns: m.slice(0, 4),
-    pilots: m.slice(4),
+    guns: m.slice(0, GUNS.length),
+    pilots: m.slice(GUNS.length),
     bytes
   }
 }
