@@ -6,7 +6,8 @@ import { type Input, padLabel } from '../input/input.ts'
 
 const $ = <E extends HTMLElement = HTMLElement>(q: string) => document.querySelector(q) as E
 export const esc = (s: string) => s.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')
-const base = import.meta.env.BASE_URL
+// volledig adres: een los adres in een CSS-variabele wordt anders gezocht naast het stijlbestand
+const base = new URL(import.meta.env.BASE_URL, document.baseURI).href.split('#')[0]
 const COL = ['#E8F2FF', '#FF8A2A', '#FF3B2A', '#35C8FF']
 export const FACTION = [
   { name: 'Breakers', c: '#C8452B', t: '#ff6a4a' },
