@@ -2,6 +2,7 @@
 import * as T from 'three'
 import type { Assets } from './assets.ts'
 import { Fx, type U } from './fx.ts'
+import { GpuTimer } from './pace.ts'
 import { type PilotKit, type PoseIn, Poser, PIECES, limbBones, makeKit } from './pilot.ts'
 import * as S from './shaders.ts'
 import type { Collider, LevelData } from '../sim/collide.ts'
@@ -64,7 +65,6 @@ export type FrameActor = {
 export class Stage {
   r: T.WebGLRenderer
   scene = new T.Scene()
-  fpScene = new T.Scene()
   cam = new T.PerspectiveCamera(90, 1, 0.05, 900)
   fpCam = new T.PerspectiveCamera(52, 1, 0.01, 10)
   A: Assets
@@ -115,8 +115,10 @@ export class Stage {
   W = 1
   H = 1
   flesh: { a: T.Texture; b: T.Texture; stump: T.BufferGeometry; chunk: T.BufferGeometry }
-  ftimes: number[] = []
-  dyn = true
+  timer: GpuTimer
+  /** Klaargezette materialen voor losse delen; nieuw maken midden in een gevecht geeft een hapering */
+  pool: Mat[] = []
+  small = false
   maxGibs: number
   zoom = 0
   glowGeo = new T.SphereGeometry(1, 12, 8)
@@ -129,6 +131,8 @@ export class Stage {
     this.maxGibs = q > 1 ? 40 : q ? 18 : 12
     r.autoClear = false
     r.info.autoReset = false
+    this.timer = new GpuTimer(r.getContext() as WebGL2RenderingContext)
+    this.small = smallHdr(r)
     this.uni = {
       tEnv: { value: A.env },
       uLP: { value: this.LP },
@@ -184,6 +188,8 @@ export class Stage {
     }
     this.shafts()
     this.kits = A.pilots.map(makeKit)
+    // ruime bol om elke houding en val, zodat wie buiten beeld staat niet wordt getekend
+    for (const k of this.kits) k.model.geo.boundingSphere = new T.Sphere(new V(0, 1, 0), 2.1)
     this.flesh = fleshKit()
     // ---- spullen
     const mint = [0.05, 0.55, 0.2],
@@ -216,15 +222,18 @@ export class Stage {
       this.items.push(g)
     }
     // ---- eigen wapen en armen
-    const fpm = this.modelMat(A.pilots[0].a, A.pilots[0].b, true),
-      fgm = this.modelMat(A.guns[0].a, A.guns[0].b),
+    const fpm = this.modelMat(A.pilots[0].a, A.pilots[0].b, true, true),
+      fgm = this.modelMat(A.guns[0].a, A.guns[0].b, false, true),
       arms = new T.Mesh(this.kits[0].arms, fpm),
       gun = new T.Mesh(A.guns[0].geo, fgm),
       group = new T.Group()
     arms.frustumCulled = gun.frustumCulled = false
     gun.matrixAutoUpdate = false
+    // eerst getekend en vooraan in de diepte: wat achter het wapen zit hoeft dan niet berekend te worden
+    arms.renderOrder = gun.renderOrder = -1
+    group.matrixAutoUpdate = false
     group.add(arms, gun)
-    this.fpScene.add(group)
+    this.scene.add(group)
     this.fp = {
       group,
       arms,
@@ -289,7 +298,7 @@ export class Stage {
       defines
     })
   }
-  modelMat(a: T.Texture, b: T.Texture, skin = false): Mat {
+  modelMat(a: T.Texture, b: T.Texture, skin = false, fp = false): Mat {
     return this.mat(
       S.MODEL_VS,
       S.MODEL_FS,
@@ -304,10 +313,24 @@ export class Stage {
         uFade: { value: 0 },
         uEm: { value: 3.2 },
         uLift: { value: 0.045 },
-        ...(skin ? { uB: { value: [] } } : {})
+        ...(skin ? { uB: { value: [] } } : {}),
+        ...(fp ? { uFP: { value: this.fpCam.projectionMatrix } } : {})
       },
-      skin ? { SKIN: '', FADE: '' } : { FADE: '' }
+      { ...(skin ? { SKIN: '' } : {}), ...(fp ? { FP: '' } : { FADE: '' }) }
     )
+  }
+  /** Materiaal voor een los deel: uit de voorraad, met de beginwaarden terug */
+  loose(a: T.Texture, b: T.Texture, lift = 0.045, em = 3.2): Mat {
+    const m = this.pool.pop() ?? this.modelMat(a, b),
+      u = m.uniforms
+    // eigen lichtwaarden terug; een deel en zijn breukvlak delen ze zolang ze in gebruik zijn
+    u.uAmb.value = m.userData.amb ??= u.uAmb.value
+    u.tA.value = a
+    u.tB.value = b
+    u.uBlood.value = u.uFade.value = 0
+    u.uLift.value = lift
+    u.uEm.value = em
+    return m
   }
   private solid = new Map<string, T.Texture>()
   px(r: number, g: number, b: number, a: number) {
@@ -410,26 +433,73 @@ export class Stage {
     this.r.setSize(this.W, this.H, false)
     this.targets()
   }
-  targets() {
+  /** Rekenbeeld en gloedbeelden. De gloed houdt een vaste maat, dus bij een andere rekenschaal verandert maar één beeld */
+  targets(bloom = true) {
     const w = Math.max(64, Math.round((this.W * this.scale) / 8) * 8),
-      h = Math.max(64, Math.round(this.H * this.scale))
-    this.hdr?.dispose()
+      h = Math.max(64, Math.round(this.H * this.scale)),
+      // 11-11-10 bits kommagetallen: half zoveel geheugenverkeer als 16 bits per kleur, het grootste knelpunt op telefoons
+      fmt = this.small
+        ? { type: T.UnsignedInt101111Type, format: T.RGBFormat, internalFormat: 'R11F_G11F_B10F' as const }
+        : { type: T.HalfFloatType, format: T.RGBAFormat }
+    if (this.hdr?.width !== w || this.hdr.height !== h || this.hdr.samples !== [0, 2, 4][this.q]) {
+      this.hdr?.dispose()
+      this.hdr = new T.WebGLRenderTarget(w, h, {
+        ...fmt,
+        samples: [0, 2, 4][this.q],
+        depthBuffer: true,
+        // diepte is na het tekenen niet meer nodig en hoeft dus niet naar het geheugen
+        resolveDepthBuffer: false,
+        storeMultisampledDepthBuffer: false
+      })
+    }
+    if (!bloom) return
     this.bl.forEach(b => b.dispose())
-    this.hdr = new T.WebGLRenderTarget(w, h, {
-      type: T.HalfFloatType,
-      format: T.RGBAFormat,
-      samples: this.q > 1 ? 4 : this.q ? 2 : 0,
-      depthBuffer: true
-    })
     this.bl = []
-    let bw = w >> 1,
-      bh = h >> 1
+    let bw = this.W >> 1,
+      bh = this.H >> 1
     const n = this.q ? 5 : 4
     for (let i = 0; i < n; i++) {
-      this.bl.push(new T.WebGLRenderTarget(Math.max(2, bw), Math.max(2, bh), { type: T.HalfFloatType, depthBuffer: false }))
+      this.bl.push(new T.WebGLRenderTarget(Math.max(2, bw), Math.max(2, bh), { ...fmt, depthBuffer: false }))
       bw >>= 1
       bh >>= 1
     }
+  }
+  /** Zet alle modellen, texturen en materialen op de videokaart door ze één keer te tekenen */
+  prewarm() {
+    const g = new T.Group(),
+      A = this.A,
+      add = (geo: T.BufferGeometry, m: Mat) => {
+        const o = new T.Mesh(geo, m)
+        o.frustumCulled = false
+        g.add(o)
+      }
+    for (const t of [A.tA, A.tB, A.lm, A.dir, A.saturn, A.noise, ...[...A.guns, ...A.pilots].flatMap(m => [m.a, m.b])])
+      this.r.initTexture(t)
+    const mats: Mat[] = []
+    for (let i = 0; i < this.maxGibs * 2 + 12; i++) mats.push(this.fleshMat())
+    const next = () => mats[g.children.length % mats.length]
+    for (const m of mats) add(this.flesh.stump, m)
+    for (const k of this.kits) {
+      for (const p of [...k.pieces, ...Object.values(k.limbs)]) add(p.geo, next())
+      add(k.arms, next())
+      add(k.model.geo, next())
+    }
+    for (const w of A.guns) add(w.geo, next())
+    for (const q of [this.flesh.chunk, rocketGeo(), discGeo()]) add(q, next())
+    const all: T.Object3D[] = []
+    this.scene.traverse(o => {
+      if (o.frustumCulled) all.push(o)
+    })
+    all.forEach(o => (o.frustumCulled = false))
+    this.scene.add(g)
+    this.render(0.016)
+    this.scene.remove(g)
+    all.forEach(o => (o.frustumCulled = true))
+    this.pool.push(...mats)
+  }
+  setScale(k: number) {
+    this.scale = k
+    this.targets(false)
   }
   actor(id: number, team: number): Actor {
     let a = this.actors.get(id)
@@ -445,7 +515,6 @@ export class Stage {
     const mesh = new T.Mesh(k.model.geo, mat),
       gun = new T.Mesh(this.A.guns[0].geo, gm)
     mesh.matrixAutoUpdate = gun.matrixAutoUpdate = false
-    mesh.frustumCulled = gun.frustumCulled = false
     this.scene.add(mesh, gun)
     a = {
       id,
@@ -476,10 +545,18 @@ export class Stage {
   drop(id: number) {
     const a = this.actors.get(id)
     if (!a) return
-    this.scene.remove(a.mesh, a.gun, ...a.stumps)
+    this.scene.remove(a.mesh, a.gun)
+    this.unStump(a)
     a.mat.dispose()
     a.gmat.dispose()
     this.actors.delete(id)
+  }
+  unStump(a: Actor) {
+    for (const x of a.stumps) {
+      this.scene.remove(x)
+      this.pool.push(x.material as Mat)
+    }
+    a.stumps = []
   }
   setTeam(t: number) {
     const f = this.fp
@@ -557,8 +634,7 @@ export class Stage {
         a.dead = 0
         a.cut = []
         a.hidden = false
-        for (const x of a.stumps) this.scene.remove(x)
-        a.stumps = []
+        this.unStump(a)
       }
       const pi: PoseIn = {
         fwd: -f.vel[0] * s - f.vel[2] * k,
@@ -679,8 +755,7 @@ export class Stage {
     if (t > 6) {
       a.hidden = true
       a.dead = 0
-      for (const s of a.stumps) this.scene.remove(s)
-      a.stumps = []
+      this.unStump(a)
     }
   }
   collapse(P: Poser, part: Part) {
@@ -744,7 +819,7 @@ export class Stage {
         off = H[b].clone(),
         d = p === 'head' ? new V(0, 1, 0) : p.startsWith('arm') ? new V(p === 'armL' ? 1 : -1, -0.25, 0) : new V(0, -1, 0)
       if (p === 'head') off.y += 0.05
-      const m = this.fleshMat(w === 0 ? 0 : 0),
+      const m = this.fleshMat(),
         s = new T.Mesh(this.flesh.stump, m)
       s.scale.setScalar(p === 'head' ? 0.085 : p.startsWith('arm') ? 0.1 : 0.125)
       s.userData.at = [bone, off, d.normalize()]
@@ -752,30 +827,29 @@ export class Stage {
       a.stumps.push(s)
     }
   }
-  fleshMat(_: number) {
-    const m = this.modelMat(this.flesh.a, this.flesh.b)
-    m.uniforms.uLift.value = 0.07
-    m.uniforms.uEm.value = 0
-    return m
+  fleshMat() {
+    return this.loose(this.flesh.a, this.flesh.b, 0.07, 0)
   }
   addGib(a: Actor, s: { geo: T.BufferGeometry; center: T.Vector3; size: T.Vector3 }, bone: number, c: V3, dir: V3, force: number) {
     const k = this.kits[a.team].model,
-      mat = this.modelMat(k.a, k.b),
+      mat = this.loose(k.a, k.b, 0.07),
       m = new T.Mesh(s.geo, mat)
     mat.uniforms.uBlood.value = 0.75
-    mat.uniforms.uLift.value = 0.07
     m.matrixAutoUpdate = false
     const M = new T.Matrix4().multiplyMatrices(a.root, a.poser.M[bone]),
       p = s.center.clone().applyMatrix4(M),
       q = new T.Quaternion().setFromRotationMatrix(M)
-    if (!Number.isFinite(q.x) || M.determinant() < 0.01) return
+    if (!Number.isFinite(q.x) || M.determinant() < 0.01) {
+      this.pool.push(mat)
+      return
+    }
     // vlees en bot op het breukvlak
     const H = a.poser.H,
       up = bone === 0 || bone === 3 ? -1 : 0,
-      fm = this.fleshMat(0),
+      fm = this.fleshMat(),
       st = new T.Mesh(this.flesh.stump, fm)
     fm.uniforms.uAmb.value = mat.uniforms.uAmb.value
-    fm.uniforms.uFade = mat.uniforms.uFade
+    m.userData.flesh = fm
     const jb = bone === 1 ? 1 : bone
     st.position.copy(H[jb])
     const od = bone === 3 ? new V(0, -1, 0) : bone === 0 ? new V(0, 1, 0) : bone === 1 ? new V(0, -1, 0) : new V(0, 1, 0)
@@ -821,7 +895,7 @@ export class Stage {
     })
   }
   meat(c: V3, dir: V3, force: number) {
-    const mat = this.fleshMat(0),
+    const mat = this.fleshMat(),
       m = new T.Mesh(this.flesh.chunk, mat)
     m.matrixAutoUpdate = false
     const s = 0.035 + Math.random() * 0.055
@@ -843,12 +917,15 @@ export class Stage {
   }
   throwGun(a: Actor, dir: V3) {
     const g = this.A.guns[a.gunI],
-      mat = this.modelMat(g.a, g.b),
+      mat = this.loose(g.a, g.b),
       m = new T.Mesh(g.geo, mat)
     m.matrixAutoUpdate = false
     const M = a.gun.matrix,
       p = new V().setFromMatrixPosition(M)
-    if (p.lengthSq() < 1e-6) return
+    if (p.lengthSq() < 1e-6) {
+      this.pool.push(mat)
+      return
+    }
     this.push({
       m,
       v: new V(a.vel[0] * 0.5 + dir[0] * 3, 4, a.vel[2] * 0.5 + dir[2] * 3),
@@ -871,8 +948,9 @@ export class Stage {
   }
   unGib(g: Gib) {
     this.scene.remove(g.m)
-    g.mat.dispose()
-    this.gibs = this.gibs.filter(x => x !== g)
+    this.pool.push(g.mat)
+    if (g.m.userData.flesh) this.pool.push(g.m.userData.flesh as Mat)
+    this.gibs.splice(this.gibs.indexOf(g), 1)
   }
   stepGibs(dt: number) {
     for (const g of [...this.gibs]) {
@@ -881,7 +959,12 @@ export class Stage {
         this.unGib(g)
         continue
       }
-      if (g.t > g.life - 0.8) g.mat.uniforms.uFade.value = (g.t - g.life + 0.8) / 0.8
+      if (g.t > g.life - 0.8) {
+        const f = (g.t - g.life + 0.8) / 0.8,
+          fm = g.m.userData.flesh as Mat | undefined
+        g.mat.uniforms.uFade.value = f
+        if (fm) fm.uniforms.uFade.value = f
+      }
       if (g.rest < 0.25) {
         g.v.y -= 20 * dt
         const d: V3 = [g.v.x * dt, g.v.y * dt, g.v.z * dt],
@@ -1067,7 +1150,7 @@ export class Stage {
     const x = this.A.guns[w].geo.boundingBox!.max.x
     if (me) {
       this.fp.kick = [0.35, 1.1, 1.25, 1.2][w]
-      const f = this.fp.gun.matrixWorld,
+      const f = this.fp.gun.matrix,
         q = new V(x, 0.02, 0).applyMatrix4(f)
       q.applyMatrix4(this.cam.matrixWorld)
       const k = new V().subVectors(q, this.cam.position).multiplyScalar(0.75).add(this.cam.position)
@@ -1184,27 +1267,11 @@ export class Stage {
     P.done()
     f.gun.matrix.copy(P.gun)
     f.gun.matrixWorldNeedsUpdate = true
-    const am = f.mat.uniforms.uAmb.value as T.Vector3[],
-      c = this.cam.position,
-      wa = this.tmpAmb
-    this.ambient(c.x, c.y, c.z, wa)
-    // licht uit de wereld naar kijkruimte draaien
-    const e = this.cam.matrixWorld.elements
-    for (let i = 0; i < 6; i++) {
-      const a = i >> 1,
-        s = i & 1 ? -1 : 1,
-        x = e[a * 4] * s,
-        y = e[a * 4 + 1] * s,
-        z = e[a * 4 + 2] * s,
-        o = am[i].set(0, 0, 0)
-      o.addScaledVector(wa[x > 0 ? 0 : 1], x * x)
-        .addScaledVector(wa[y > 0 ? 2 : 3], y * y)
-        .addScaledVector(wa[z > 0 ? 4 : 5], z * z)
-    }
+    const c = this.cam.position
+    this.ambient(c.x, c.y, c.z, f.mat.uniforms.uAmb.value as T.Vector3[])
     f.mat.uniforms.uLift.value = f.gmat.uniforms.uLift.value = 0.06
     ;(f.gmat.uniforms.uGlow.value as T.Vector3).set(charge * 0.35, charge * 0.45, charge * 0.6)
   }
-  private tmpAmb = amb6()
   render(dt: number) {
     const r = this.r
     r.info.reset()
@@ -1216,28 +1283,18 @@ export class Stage {
     this.cam.updateProjectionMatrix()
     this.fpCam.fov = asp < 1.2 ? 60 : 50
     this.fpCam.updateProjectionMatrix()
+    // wapen en armen hangen aan de camera en gaan in dezelfde tekenbeurt mee: een tweede beurt kost een telefoon
+    // het hele beeld opnieuw laden en opslaan
+    this.fp.group.matrix.copy(this.cam.matrixWorld)
+    this.fp.group.matrixWorldNeedsUpdate = true
+    this.timer.begin()
     r.setRenderTarget(this.hdr)
     r.setClearColor(0x000000, 1)
     r.clear()
     r.render(this.scene, this.cam)
-    if (this.fp.group.visible) {
-      r.clearDepth()
-      const e = this.cam.position.clone()
-      const lp = this.LP.map(l => l.clone())
-      const inv = this.cam.matrixWorldInverse
-      for (const l of this.LP) {
-        const v = new V(l.x, l.y, l.z).applyMatrix4(inv)
-        l.x = v.x
-        l.y = v.y
-        l.z = v.z
-      }
-      const fa = this.uni.uFogA.value,
-        fb = this.uni.uFogB.value
-      r.render(this.fpScene, this.fpCam)
-      this.LP.forEach((l, i) => l.copy(lp[i]))
-      void e
-      void fa
-      void fb
+    if (!this.hdr.samples) {
+      const g = r.getContext() as WebGL2RenderingContext
+      g.invalidateFramebuffer(g.FRAMEBUFFER, [g.DEPTH_ATTACHMENT])
     }
     const P = this.post,
       go = (m: Mat, to: T.WebGLRenderTarget | null) => {
@@ -1272,24 +1329,15 @@ export class Stage {
     f.uSharp.value = this.scale < 0.85 ? 0.19 : 0.12
     f.uBloom.value = 0.3
     go(P.final, null)
+    this.timer.end()
   }
-  /** Past de rekenresolutie aan zodat het beeld vloeiend blijft */
-  adapt(ms: number, target: number) {
-    if (!this.dyn) return
-    this.ftimes.push(ms)
-    if (this.ftimes.length < 45) return
-    const s = [...this.ftimes].sort((a, b) => a - b),
-      m = s[Math.floor(s.length * 0.6)]
-    this.ftimes = []
-    let n = this.scale
-    if (m > target * 1.18) n *= Math.max(0.8, Math.sqrt(target / m))
-    else if (m < target * 1.04 && this.scale < 1) n *= 1.05
-    n = Math.max(0.5, Math.min(1, n))
-    if (Math.abs(n - this.scale) > 0.035) {
-      this.scale = n
-      this.targets()
-    }
-  }
+}
+/** Kan de videokaart in 11-11-10 bits tekenen, ook met gladde randen? */
+function smallHdr(r: T.WebGLRenderer) {
+  const g = r.getContext() as WebGL2RenderingContext
+  if (!g.getExtension('EXT_color_buffer_float')) return false
+  const n = g.getInternalformatParameter(g.RENDERBUFFER, g.R11F_G11F_B10F, g.SAMPLES) as Int32Array | null
+  return !!n && [...n].some(x => x >= 4)
 }
 const amb6 = () => [0, 1, 2, 3, 4, 5].map(() => new V(0.1, 0.1, 0.1))
 function chunks(g: T.BufferGeometry, S: number) {

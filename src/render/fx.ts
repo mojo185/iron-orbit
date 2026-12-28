@@ -10,7 +10,7 @@ class Ring {
   arr: Float32Array[]
   at: T.InstancedBufferAttribute[]
   mesh: T.Mesh
-  dirty = false
+  dirty = 0
   constructor(n: number, names: string[], mat: T.ShaderMaterial, order: number) {
     this.n = n
     const g = new T.InstancedBufferGeometry()
@@ -33,12 +33,24 @@ class Ring {
     const o = this.i * 4
     v.forEach((q, j) => this.arr[j].set(q, o))
     this.i = (this.i + 1) % this.n
-    this.dirty = true
+    this.dirty++
   }
   flush() {
     if (this.dirty) {
-      for (const a of this.at) a.needsUpdate = true
-      this.dirty = false
+      // alleen het nieuwe stuk naar de videokaart sturen
+      const k = Math.min(this.n, this.dirty),
+        b = this.i - k
+      for (const a of this.at) {
+        if (k < this.n) {
+          if (b >= 0) a.addUpdateRange(b * 4, k * 4)
+          else {
+            a.addUpdateRange(0, this.i * 4)
+            a.addUpdateRange((b + this.n) * 4, -b * 4)
+          }
+        }
+        a.needsUpdate = true
+      }
+      this.dirty = 0
     }
   }
 }

@@ -457,16 +457,19 @@ export class Audio {
     }
     s.start()
   }
+  private voice?: SpeechSynthesisVoice
   say(t: string) {
     if (!settings.voice || !('speechSynthesis' in window) || settings.volume < 0.02) return
     try {
-      speechSynthesis.cancel()
+      if (speechSynthesis.speaking) speechSynthesis.cancel()
       const u = new SpeechSynthesisUtterance(t)
       u.lang = 'en-US'
       u.pitch = 0.15
       u.rate = 0.92
       u.volume = settings.volume
-      const v = speechSynthesis.getVoices().find(v => v.lang.startsWith('en') && /male|david|daniel|google uk english male/i.test(v.name))
+      const v = (this.voice ??= speechSynthesis
+        .getVoices()
+        .find(v => v.lang.startsWith('en') && /male|david|daniel|google uk english male/i.test(v.name)))
       if (v) u.voice = v
       speechSynthesis.speak(u)
     } catch {

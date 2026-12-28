@@ -36,7 +36,7 @@ void main(){
 #endif
   float lum=dot(E,vec3(.3,.6,.1));
   // schaduw van spelers als capsule langs de hoofdlichtrichting
-  float oc=1.; for(int i=0;i<6;i++){ vec4 c=uCap[i]; if(c.w<=0.) continue; vec3 d=c.xyz-vP; if(dot(d.xz,d.xz)>12.||abs(d.y)>4.) continue;
+  float oc=1.; for(int i=0;i<6;i++){ vec4 c=uCap[i]; if(c.w<=0.) break; vec3 d=c.xyz-vP; if(dot(d.xz,d.xz)>12.||abs(d.y)>4.) continue;
     float up=clamp(-d.y,0.,1.35); vec3 e=d+vec3(0.,up,0.); float r2=dot(e,e); float ao=clamp(1.-.20*max(dot(N,e/sqrt(r2+1e-4)),0.)/(r2+.10),0.,1.);
     vec3 L=normalize(Ld+vec3(0.,.35,0.)); float t=max(0.,dot(d+vec3(0.,.9,0.),L)); vec3 c2=d+vec3(0.,.9,0.)-L*t; c2.y*=.42; float s=smoothstep(.16,.46+t*.10,length(c2)); oc*=min(ao,mix(1.,s,.55*c.w*step(.05,t))); }
   E*=oc;
@@ -49,12 +49,22 @@ export const MODEL_VS = /* glsl */ `
 #ifdef SKIN
 in vec4 skinIndex, skinWeight; uniform mat4 uB[18];
 #endif
+#ifdef FP
+uniform mat4 uFP;
+#endif
 out vec2 vT; out vec3 vN, vP, vO;
 void main(){ vec4 p=vec4(position,1.); vec3 n=normal; vO=position;
 #ifdef SKIN
   ivec4 i=ivec4(skinIndex+.5); mat4 m=uB[i.x]*skinWeight.x+uB[i.y]*skinWeight.y+uB[i.z]*skinWeight.z+uB[i.w]*skinWeight.w; p=m*p; n=mat3(m)*n;
 #endif
-  vec4 w=modelMatrix*p; vP=w.xyz; vN=mat3(modelMatrix)*n; vT=uv; gl_Position=projectionMatrix*viewMatrix*w; }`
+  vec4 w=modelMatrix*p; vP=w.xyz; vN=mat3(modelMatrix)*n; vT=uv;
+#ifdef FP
+  // eigen beeldhoek, en altijd voor de wereld in de diepte
+  gl_Position=uFP*viewMatrix*w; gl_Position.z=gl_Position.z*.01-.99*gl_Position.w;
+#else
+  gl_Position=projectionMatrix*viewMatrix*w;
+#endif
+}`
 export const MODEL_FS =
   COMMON +
   /* glsl */ `

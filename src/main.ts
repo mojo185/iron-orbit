@@ -5,6 +5,7 @@ import { type Frame, Input, padLabel } from './input/input.ts'
 import { newCode } from './net/net.ts'
 import { ClientSession, HostSession, type Opts, type Session, sharedNav } from './net/session.ts'
 import { loadAssets } from './render/assets.ts'
+import { Pacer } from './render/pace.ts'
 import { type FrameActor, type Quality, Stage } from './render/stage.ts'
 import { save, settings as S } from './settings.ts'
 import { Bots } from './sim/bots.ts'
@@ -67,7 +68,7 @@ class Game {
   ticker: Worker | null = null
   installer: { prompt(): Promise<unknown> } | null = null
   wake: { release(): Promise<void> } | null = null
-  fps = 0
+  pace = new Pacer({ max: coarse ? 60 : 240, onScale: k => this.stage?.setScale(k) })
   q: Quality
 
   constructor() {
@@ -168,7 +169,13 @@ class Game {
     return this.s?.w.get(this.s.me)
   }
   async start() {
-    const bar = $('#load .bar i')
+    const bar = $('#load .bar i'),
+      probe = (t: number) => {
+        if (this.last) return
+        this.pace.vsync(t)
+        requestAnimationFrame(probe)
+      }
+    requestAnimationFrame(probe)
     const A = await loadAssets(this.r, this.q > 1 ? 8 : this.q ? 4 : 2, f => {
       bar.style.transform = `scaleX(${f * 0.92})`
     })
@@ -187,11 +194,12 @@ class Game {
     else if (code) this.ui.show('link', code)
     else this.ui.show('main')
     this.last = performance.now()
+    this.pace.reset(this.last)
     requestAnimationFrame(t => this.loop(t))
     $('#load').classList.add('off')
     setTimeout(() => $('#load').remove(), 500)
   }
-  /** Teken alles één keer vooraf, zodat er tijdens het spel geen hapering is als een effect voor het eerst verschijnt */
+  /** Teken alles één keer vooraf, zodat er tijdens het spel geen hapering is als iets voor het eerst verschijnt */
   async warm() {
     const st = this.stage,
       w = this.demo!.w
@@ -202,9 +210,8 @@ class Game {
       st.hit(p.id, c, [1, 0, 0], 40)
     }
     st.viewModel(0.016, true, 0, 0, true, 0, 0, 0)
-    await st.r.compileAsync(st.scene, st.cam)
-    await st.r.compileAsync(st.fpScene, st.fpCam)
-    st.render(0.016)
+    await this.r.compileAsync(st.scene, st.cam)
+    st.prewarm()
     st.viewModel(0.016, false, 0, 0, true, 0, 0, 0)
   }
   // ---------- potje beginnen en stoppen
@@ -676,13 +683,14 @@ class Game {
   // ---------- beeld
   loop(t: number) {
     requestAnimationFrame(t => this.loop(t))
-    const raw = (t - this.last) / 1000
+    const dt = this.pace.tick(t)
     this.last = t
-    if (raw <= 0) return
-    const dt = Math.min(0.1, raw)
-    this.fps += (1 / raw - this.fps) * 0.05
+    if (!dt) return
+    const c = performance.now()
     this.advance(dt)
-    if (!document.hidden && raw < 0.25) this.stage.adapt(raw * 1000, coarse && this.q === 0 ? 1000 / 45 : 1000 / 60)
+    this.pace.cost(performance.now() - c)
+    const g = this.stage.timer.read()
+    if (g) this.pace.costGpu(g)
   }
   advance(dt: number) {
     const st = this.stage,
@@ -775,7 +783,8 @@ class Game {
         p[2] += off[2]
       }
       const dy = p[1] - this.stepY
-      if (me.body.ground && Math.abs(dy) > 0.08 && Math.abs(dy) < 0.8) this.eyeY -= dy
+      // alleen echte treden opvangen; op een helling loopt de camera gewoon mee, ook bij een langzamer beeld
+      if (me.body.ground && Math.abs(dy) > 0.08 + sp * dt && Math.abs(dy) < 0.8) this.eyeY -= dy
       this.stepY = p[1]
       this.eyeY = clamp(this.eyeY * Math.exp(-dt * 13), -0.6, 0.6)
       eye = [p[0], p[1] + RULES.player.eye + this.eyeY, p[2]]
@@ -824,6 +833,17 @@ class Game {
     this.audio.ear = eye
     this.audio.yaw = yaw
   }
+  private meterT = 0
+  private meterS = ''
+  /** Twee keer per seconde: beelden per seconde, traagste beeld, schermfrequentie en rekenresolutie */
+  meter() {
+    if (this.last - this.meterT > 500) {
+      const p = this.pace.stats()
+      this.meterT = this.last
+      this.meterS = `${Math.round(p.fps)} fps, traagste ${Math.round(p.slow)} ms, scherm ${Math.round(p.hz)} Hz, ${Math.round(this.stage.scale * 100)}%`
+    }
+    return this.meterS
+  }
   hudUpdate(dt: number) {
     const s = this.s,
       ui = this.ui
@@ -852,13 +872,7 @@ class Game {
       s.rtt
     )
     const ping = s.online && !s.host ? s.rtt.get(s.me) : undefined
-    ui.net(
-      dev.has('fps')
-        ? `${Math.round(this.fps)} fps, ${Math.round(this.stage.scale * 100)}%, ${this.r.info.render.calls} calls`
-        : ping && ping > 180
-          ? `Trage verbinding: ${ping} ms`
-          : ''
-    )
+    ui.net(dev.has('fps') ? this.meter() : ping && ping > 180 ? `Trage verbinding: ${ping} ms` : '')
   }
 }
 const g = new Game()

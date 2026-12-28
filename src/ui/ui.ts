@@ -147,12 +147,22 @@ export class Ui {
   rank(w: World) {
     return [...w.players].sort((a, b) => b.score - a.score || a.deaths - b.deaths || a.id - b.id)
   }
+  private hitA?: Animation
+  private msgA?: Animation
+  // animaties opnieuw starten zonder de browser de hele pagina te laten uitmeten; dat gaf een hapering bij elke treffer
   hit(kill: boolean) {
     const e = document.querySelector('#cross .hit')!
-    if (e.classList.contains('kill') && !kill && e.getAnimations().some(a => a.playState === 'running')) return
-    e.setAttribute('class', 'hit')
-    void (e as SVGElement).getBoundingClientRect()
-    e.setAttribute('class', kill ? 'hit kill' : 'hit go')
+    if (this.hitA?.id === 'kill' && !kill && this.hitA.playState === 'running') return
+    this.hitA?.cancel()
+    e.setAttribute('class', kill ? 'hit kill' : 'hit')
+    this.hitA = e.animate(
+      [
+        { opacity: 1, transform: 'scale(0.8)' },
+        { opacity: 1, transform: 'scale(1.12)', offset: 0.4 },
+        { opacity: 0, transform: 'scale(1)' }
+      ],
+      { duration: kill ? 500 : 220, easing: 'ease-out', id: kill ? 'kill' : 'hit' }
+    )
   }
   hurt(angle: number) {
     const e = document.createElement('i')
@@ -163,9 +173,16 @@ export class Ui {
   message(s: string) {
     const m = $('#msg')
     m.textContent = s
-    m.classList.remove('go')
-    void m.offsetWidth
-    m.classList.add('go')
+    this.msgA?.cancel()
+    this.msgA = m.animate(
+      [
+        { opacity: 0, transform: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'scale(1.35)' },
+        { opacity: 1, transform: 'none', offset: 0.08 },
+        { opacity: 1, transform: 'none', offset: 0.8 },
+        { opacity: 0, transform: 'none' }
+      ],
+      { duration: 2200, fill: 'forwards' }
+    )
   }
   sub(html: string) {
     this.set('sub', html, () => {

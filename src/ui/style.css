@@ -119,26 +119,8 @@ body:has(#menu:not([hidden])) #hud {
   stroke-width: 3;
   opacity: 0;
 }
-#cross .hit.go {
-  animation: hit 0.22s ease-out;
-}
 #cross .hit.kill {
   stroke: #ff5136;
-  animation: hit 0.5s ease-out;
-}
-@keyframes hit {
-  0% {
-    opacity: 1;
-    transform: scale(0.8);
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1.12);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1);
-  }
 }
 #dmg {
   left: 50%;
@@ -366,25 +348,6 @@ body:has(#menu:not([hidden])) #hud {
   text-shadow:
     0 2px 4px #000,
     0 0 22px #000;
-}
-#msg.go {
-  animation: msg 2.2s forwards;
-}
-@keyframes msg {
-  0% {
-    opacity: 0;
-    transform: scale(1.35);
-  }
-  8% {
-    opacity: 1;
-    transform: none;
-  }
-  80% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
 }
 #sub {
   left: 26%;
@@ -883,10 +846,5 @@ body[data-mode='pad'] .row.go:focus,
     grid-template-columns: minmax(0, 27rem) minmax(0, 1fr);
     gap: 0 2rem;
     align-items: end;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  #msg.go {
-    animation-timing-function: steps(1);
   }
 }
