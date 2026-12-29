@@ -1,4 +1,5 @@
 // Het toneel: arena, personages, wapen in beeld, losse delen en nabewerking
+import LAMPS from './lamps.json' with { type: 'json' }
 import * as T from 'three'
 import type { Assets } from './assets.ts'
 import { Fx, type U, WCOL } from './fx.ts'
@@ -64,6 +65,20 @@ export type FrameActor = {
   alive: boolean
   health: number
   protect: number
+}
+/** Kleur van de haze: wit voor de gewone wapens, anders de kleur van wat er ligt */
+const HAZE: Record<string, V3> = {
+  wit: [0.62, 0.66, 0.7],
+  comet: [1, 0.07, 0.035],
+  cascade: [1, 0.07, 0.34],
+  payload: [0.95, 0.68, 0.04],
+  tether: [0.36, 0.14, 1],
+  geode: [0.05, 0.85, 0.16],
+  singularity: [1, 0.42, 0.05],
+  health: [0.08, 0.8, 0.28],
+  mega: [0.08, 0.9, 0.3],
+  armor: [0.22, 0.5, 0.95],
+  bigarmor: [0.22, 0.5, 0.95]
 }
 export class Stage {
   r: T.WebGLRenderer
@@ -154,14 +169,17 @@ export class Stage {
         tB: { value: A.tB },
         tL: { value: A.lm },
         tD: { value: A.dir },
+        tN: { value: A.noise },
         uCap: { value: this.caps },
         uAmb: { value: [] as T.Vector3[] }
       },
       wm = this.mat(S.WORLD_VS, S.WORLD_FS, wu)
+    this.partMat = [wm, this.mat(S.WORLD_VS, S.WORLD_FS, wu, { LEEG: '' })]
     for (const g of chunks(A.arena, 15)) {
       const m = new T.Mesh(g, wm)
       m.matrixAutoUpdate = false
       this.scene.add(m)
+      this.parts.push(m)
     }
     this.craneAmb = amb6()
     this.crane = new T.Mesh(A.crane, this.mat(S.WORLD_VS, S.WORLD_FS, { ...wu, uAmb: { value: this.craneAmb } }, { DYN: '' }))
@@ -194,6 +212,8 @@ export class Stage {
       )
     }
     this.shafts()
+    this.lamps()
+    this.hazes(level)
     this.kits = A.pilots.map(makeKit)
     // ruime bol om elke houding en val, zodat wie buiten beeld staat niet wordt getekend
     for (const k of this.kits) k.model.geo.boundingSphere = new T.Sphere(new V(0, 1, 0), 2.1)
@@ -406,6 +426,105 @@ export class Stage {
     m.frustumCulled = false
     this.scene.add(m)
   }
+  private airMat(vs: string, fs: string, more: U, o: Partial<T.ShaderMaterialParameters>) {
+    return new T.ShaderMaterial({
+      glslVersion: T.GLSL3,
+      uniforms: { tN: { value: this.A.noise }, uT: this.uni.uT, uExp: this.uni.uExp, ...more } as Record<string, T.IUniform>,
+      vertexShader: vs,
+      fragmentShader: fs,
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      blending: T.CustomBlending,
+      blendSrc: T.OneFactor,
+      blendDst: T.OneFactor,
+      ...o
+    })
+  }
+  /** Zichtbaar licht onder lampen en ramen: kegels uit lamps.json, samen één tekenopdracht */
+  private lamps() {
+    const P: number[] = [],
+      N: number[] = [],
+      C: number[] = [],
+      H: number[] = [],
+      I: number[] = [],
+      n = 14
+    for (const q of LAMPS.cones) {
+      const v = (i: number) => new V(q[i], q[i + 1], q[i + 2]),
+        [a, u, w, b, u2, w2] = [0, 3, 6, 9, 12, 15].map(v),
+        o = P.length / 3,
+        at = (c: T.Vector3, x: T.Vector3, y: T.Vector3, t: number) =>
+          c.clone().addScaledVector(x, Math.cos(t)).addScaledVector(y, Math.sin(t))
+      for (let i = 0; i <= n; i++) {
+        const t = (i / n) * Math.PI * 2,
+          p0 = at(a, u, w, t),
+          p1 = at(b, u2, w2, t),
+          nn = at(new V(), u2, w2, t + 0.01)
+            .sub(at(new V(), u2, w2, t - 0.01))
+            .cross(p1.clone().sub(p0))
+            .normalize()
+        for (const [p, h] of [
+          [p0, 0],
+          [p1, 1]
+        ] as const) {
+          P.push(p.x, p.y, p.z)
+          N.push(nn.x, nn.y, nn.z)
+          C.push(q[18], q[19], q[20], q[21])
+          H.push(h, q[22])
+        }
+        if (i < n) I.push(o + i * 2, o + i * 2 + 1, o + i * 2 + 3, o + i * 2, o + i * 2 + 3, o + i * 2 + 2)
+      }
+    }
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(P, 3))
+    g.setAttribute('normal', new T.Float32BufferAttribute(N, 3))
+    g.setAttribute('aC', new T.Float32BufferAttribute(C, 4))
+    g.setAttribute('aH', new T.Float32BufferAttribute(H, 2))
+    g.setIndex(I)
+    const m = new T.Mesh(g, this.airMat(S.CONE_VS, S.CONE_FS.replace('FLICK', S.FLICK), {}, { side: T.BackSide }))
+    m.renderOrder = 2
+    m.frustumCulled = false
+    this.scene.add(m)
+  }
+  /** Stukken van de arena; elk beeld van dichtbij naar ver getekend, zodat bedekte punten niet worden berekend */
+  parts: T.Mesh[] = []
+  /** Met en zonder spelerschaduwen: stukken zonder spelers in de buurt slaan die berekening over */
+  private partMat: Mat[] = []
+  /** Sterkte van de haze per oppakpunt; dooft als het voorwerp weg is */
+  hazeK = new Float32Array(32)
+  private hazes(level: LevelData) {
+    const P: number[] = [],
+      A: number[] = [],
+      C: number[] = [],
+      I: number[] = []
+    level.items.forEach((it, i) => {
+      const c = HAZE[it.t] ?? HAZE.wit,
+        r = it.t === 'singularity' ? 1.35 : it.t === 'mega' || it.t === 'bigarmor' ? 1.15 : it.t === 'health' || it.t === 'armor' ? 0.68 : 1
+      for (const z of [0, 1]) {
+        const n = P.length / 3
+        for (const [x, y] of [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1]
+        ]) {
+          P.push(x, y, z)
+          A.push(it.p[0], it.p[1], it.p[2], i)
+          C.push(c[0], c[1], c[2], r)
+        }
+        I.push(n, n + 1, n + 2, n, n + 2, n + 3)
+      }
+    })
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(P, 3))
+    g.setAttribute('aP', new T.Float32BufferAttribute(A, 4))
+    g.setAttribute('aC', new T.Float32BufferAttribute(C, 4))
+    g.setIndex(I)
+    const m = new T.Mesh(g, this.airMat(S.HAZE_VS, S.HAZE_FS, { uK: { value: this.hazeK } }, { blendDst: T.OneMinusSrcAlphaFactor }))
+    m.renderOrder = 3
+    m.frustumCulled = false
+    this.scene.add(m)
+  }
   /** Licht op een plek in de lucht: acht peilpunten gemengd */
   ambient(x: number, y: number, z: number, out: T.Vector3[]) {
     const { G, d } = this.A.probe,
@@ -502,6 +621,7 @@ export class Stage {
       if (o.frustumCulled) all.push(o)
     })
     all.forEach(o => (o.frustumCulled = false))
+    for (const m of this.partMat) add(this.parts[0].geometry, m)
     this.scene.add(g)
     this.render(0.016)
     this.scene.remove(g)
@@ -610,6 +730,7 @@ export class Stage {
     }
     this.items.forEach((g, i) => {
       g.visible = itemUp[i]
+      this.hazeK[i] += ((itemUp[i] ? 1 : 0) - this.hazeK[i]) * Math.min(1, dt * (itemUp[i] ? 1.6 : 5))
       g.rotation.y = this.time * 1.4 + i
       const b = g.position.y
       g.children.forEach(o => {
@@ -647,12 +768,12 @@ export class Stage {
         2
       )
     }
-    for (const s of [
-      [-13.4, 7.2, -5.8],
-      [9.6, 4.2, 5.9],
-      [24, 3.8, -14.4]
-    ])
-      if (Math.random() < dt * 0.35) this.fx.sparks(s as V3, [0, -0.3, 0], [1, 0.6, 0.25], 16, 4)
+    // vonken uit gescheurde kabels, met een korte flits als je dichtbij bent
+    if (Math.random() < dt * 0.9) {
+      const p = LAMPS.sparks[(Math.random() * LAMPS.sparks.length) | 0] as V3
+      this.fx.sparks(p, [0, -0.3, 0], [1, 0.6, 0.25], 18, 4)
+      if (Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]) < 14) this.fx.light([p[0], p[1] - 0.2, p[2]], [1.1, 0.75, 0.4], 4.5, 0.18)
+    }
     this.hurt = Math.max(0, this.hurt - dt * 1.9)
     for (let i = 0; i < 3; i++) this.flash[i] *= Math.exp(-dt * 7)
   }
@@ -1590,6 +1711,11 @@ export class Stage {
     const r = this.r
     r.info.reset()
     this.fx.flush(this.cam, dt, this.LP, this.LC)
+    for (const m of this.parts) {
+      const b = m.geometry.boundingBox!
+      m.renderOrder = -0.9 + Math.min(0.8, b.distanceToPoint(this.cam.position) * 0.008)
+      m.material = this.partMat[this.caps.some(c => c.w > 0 && b.distanceToPoint(capAt.set(c.x, c.y, c.z)) < 4) ? 0 : 1]
+    }
     const asp = this.W / this.H
     if (Math.abs(this.cam.aspect - asp) > 1e-4) {
       this.cam.aspect = this.fpCam.aspect = asp
@@ -1654,6 +1780,7 @@ function smallHdr(r: T.WebGLRenderer) {
   return !!n && [...n].some(x => x >= 4)
 }
 const amb6 = () => [0, 1, 2, 3, 4, 5].map(() => new V(0.1, 0.1, 0.1))
+const capAt = new V()
 function chunks(g: T.BufferGeometry, S: number) {
   const ix = g.index!.array,
     P = g.attributes.position.array,

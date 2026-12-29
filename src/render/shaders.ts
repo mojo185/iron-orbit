@@ -4,8 +4,10 @@ precision highp float; precision highp int; precision highp sampler2DArray; prec
 #define NL 4
 uniform samplerCube tEnv; uniform vec4 uLP[NL]; uniform vec3 uLC[NL]; uniform vec3 uFogA, uFogB; uniform float uExp;
 vec3 fog(vec3 c, vec3 p){ vec3 d=p-cameraPosition; float l=length(d); float f=1.-exp(-l*.0075); float w=pow(max(d.x/l,0.),3.)*smoothstep(-26.,30.,p.x); return mix(c, mix(uFogA,uFogB,w), f); }
-vec3 lamps(vec3 p, vec3 n){ vec3 s=vec3(0.); for(int i=0;i<NL;i++){ vec4 q=uLP[i]; vec3 d=q.xyz-p; float r=dot(d,d)*q.w; if(r<1.){ float a=1.-r; s+=uLC[i]*a*a*(.25+.75*max(dot(n,normalize(d)),0.))/(.12+r*6.); } } return s; }
+vec3 lamps(vec3 p, vec3 n){ vec3 s=vec3(0.); for(int i=0;i<NL;i++){ vec4 q=uLP[i]; if(q.y<-90.) break; vec3 d=q.xyz-p; float r=dot(d,d)*q.w; if(r<1.){ float a=1.-r; s+=uLC[i]*a*a*(.25+.75*max(dot(n,normalize(d)),0.))/(.12+r*6.); } } return s; }
 float ggx(float nh, float r){ float a=r*r; a*=a; float d=nh*nh*(a-1.)+1.; return a/(3.14*d*d+1e-4); }
+// kapotte lampen: groepen 1 t/m 3 vallen af en toe kort uit
+float flick(float t, float g){ if(g<.5) return 1.; float w=fract(sin(floor(t*.8+g*3.7)*78.233)*4375.85), s=fract(sin(floor(t*13.)*12.9898+g)*43758.55); return w>.52?.18+.82*step(.42,s):.93+.07*s; }
 // kaal: albedo, metaal, ruwheid, E = invallend licht, Ld = hoofdrichting, dk = sterkte van die richting
 vec3 shade(vec3 al, float me, float ro, vec3 n, vec3 v, vec3 E, vec3 Ld, float dk, float eo){
   vec3 f0=mix(vec3(.04),al,me); float nv=clamp(dot(n,v),.02,1.); vec3 F=f0+(max(vec3(1.-ro),f0)-f0)*pow(1.-nv,5.)*.3;
@@ -15,17 +17,26 @@ vec3 shade(vec3 al, float me, float ro, vec3 n, vec3 v, vec3 E, vec3 Ld, float d
 `
 export const WORLD_VS = /* glsl */ `
 in vec2 uv1; in vec4 aEm; in float aLay; out vec2 vT, vL; out vec3 vN, vP; flat out float vLay; out vec4 vE;
-void main(){ vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; vN=mat3(modelMatrix)*normal; vT=uv; vL=uv1; vLay=aLay; vE=aEm; gl_Position=projectionMatrix*viewMatrix*w; }`
+void main(){ vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; vN=mat3(modelMatrix)*normal; vT=(uv-.5)*40.; vL=uv1; vLay=aLay; vE=aEm; gl_Position=projectionMatrix*viewMatrix*w; }`
 export const WORLD_FS =
   COMMON +
   /* glsl */ `
-uniform sampler2DArray tA, tB; uniform sampler2D tL, tD; uniform vec4 uCap[6]; uniform float uT; uniform vec3 uAmb[6];
+uniform sampler2DArray tA, tB; uniform sampler2D tL, tD, tN; uniform vec4 uCap[6]; uniform float uT; uniform vec3 uAmb[6];
 in vec2 vT, vL; in vec3 vN, vP; flat in float vLay; in vec4 vE; out vec4 o;
 void main(){
   vec3 N=normalize(vN), aN=abs(N), T, B; if(aN.x>aN.y&&aN.x>aN.z){T=vec3(0.,0.,-1.);B=vec3(0.,1.,0.);} else if(aN.z>=aN.y){T=vec3(1.,0.,0.);B=vec3(0.,1.,0.);} else {T=vec3(1.,0.,0.);B=vec3(0.,0.,-1.);}
   vec3 al=texture(tA,vec3(vT,vLay)).rgb; vec4 b=texture(tB,vec3(vT,vLay));
   // grove vlekken breken de herhaling van de tegels
-  float big=texture(tA,vec3(vT*.137+.31,vLay)).g; al*=.62+big*1.5;
+  // vuil, roeststrepen en olie over de naden heen, los van de tegels
+  float me=b.w, rr=b.z;
+#ifdef DYN
+  vec2 g2=vT*3.; float hy=3.;
+#else
+  vec2 g2=aN.y>.6?vP.xz:vec2(dot(vP,T),vP.y); float hy=vP.y<4.6?vP.y:vP.y<9.3?vP.y-5.:vP.y-9.5;
+#endif
+  vec2 nn=texture(tN,g2*.093+.17).rg; float n1=nn.x; al*=.50+n1*.95;
+  if(aN.y>.6){ float n2=nn.y, oil=smoothstep(.53,.62,n1*.62+n2*.38), dust=smoothstep(.50,.30,n1*.5+n2*.5); al=mix(al,al*vec3(.30,.27,.25),oil*.85); rr=mix(rr,.20,oil*.8); al=mix(al,al*.6+vec3(.040,.031,.023)*(.5+n2),dust*.6); rr=mix(rr,.95,dust*.6); me*=1.-.5*dust; }
+  else { float n2=texture(tN,vec2(g2.x*.62,g2.y*.05)).r, st=smoothstep(.50,.66,n2*.68+n1*.36), low=exp(-max(hy,0.)*1.5)*(.35+n1*1.1); al=mix(al,vec3(.115,.042,.016)*(.5+n1),st*.72); me*=1.-.8*st; rr=mix(rr,.92,st); al*=1.-min(.7,low*.75); rr=mix(rr,.95,min(1.,low)); }
   vec2 q=(b.xy*2.-1.)*1.25; vec3 n=normalize(T*q.x+B*q.y+N*sqrt(max(.05,1.-dot(q,q))));
   vec3 v=normalize(cameraPosition-vP);
 #ifdef DYN
@@ -36,13 +47,16 @@ void main(){
 #endif
   float lum=dot(E,vec3(.3,.6,.1));
   // schaduw van spelers als capsule langs de hoofdlichtrichting
-  float oc=1.; for(int i=0;i<6;i++){ vec4 c=uCap[i]; if(c.w<=0.) break; vec3 d=c.xyz-vP; if(dot(d.xz,d.xz)>12.||abs(d.y)>4.) continue;
+  float oc=1.;
+#ifndef LEEG
+  for(int i=0;i<6;i++){ vec4 c=uCap[i]; if(c.w<=0.) break; vec3 d=c.xyz-vP; if(dot(d.xz,d.xz)>12.||abs(d.y)>4.) continue;
     float up=clamp(-d.y,0.,1.35); vec3 e=d+vec3(0.,up,0.); float r2=dot(e,e); float ao=clamp(1.-.20*max(dot(N,e/sqrt(r2+1e-4)),0.)/(r2+.10),0.,1.);
     vec3 L=normalize(Ld+vec3(0.,.35,0.)); float t=max(0.,dot(d+vec3(0.,.9,0.),L)); vec3 c2=d+vec3(0.,.9,0.)-L*t; c2.y*=.42; float s=smoothstep(.16,.46+t*.10,length(c2)); oc*=min(ao,mix(1.,s,.55*c.w*step(.05,t))); }
+#endif
   E*=oc;
-  vec3 Ed=E+lamps(vP,n); float ro=clamp(b.z,.08,1.), eo=clamp(lum*1.5,.04,1.4)*mix(1.,.6,ro);
-  vec3 c=shade(al,b.w,ro,n,v,Ed,Ld,dk,eo);
-  if(vE.a>.5){ vec3 em=vE.rgb*vE.rgb; float k=vE.a>.9?1.:.55+.45*sin(uT*3.); c=em*3.6*k; }
+  vec3 Ed=E+lamps(vP,n); float ro=clamp(rr,.08,1.), eo=clamp(lum*1.5,.04,1.4)*mix(1.,.6,ro);
+  vec3 c=shade(al,me,ro,n,v,Ed,Ld,dk,eo);
+  if(vE.a>.5){ vec3 em=vE.rgb*vE.rgb; float k=vE.a>.9?1.:flick(uT,floor(vE.a*10.-4.5)); c=em*3.6*k; }
   o=vec4(fog(c,vP)*uExp,1.);
 }`
 export const MODEL_VS = /* glsl */ `
@@ -137,6 +151,19 @@ void main(){ vec3 c=texture(t,vU).rgb;
   float g=fract(sin(dot(gl_FragCoord.xy+fract(uT)*91.7,vec2(12.9898,78.233)))*43758.5453); c+=(g-.5)*.022; o=vec4(c,1.); }`
 export const SHAFT_VS = /* glsl */ `out vec2 vQ; out vec3 vP; void main(){ vQ=uv; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`
 export const SHAFT_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; in vec2 vQ; in vec3 vP; out vec4 o; void main(){ float a=smoothstep(0.,.3,vQ.y)*smoothstep(1.,.6,vQ.y)*pow(1.-vQ.x,1.4); float n=texture(tN,vQ*vec2(.7,1.3)+vec2(uT*.006,0.)).r; vec3 vd=cameraPosition-vP; float d=smoothstep(.5,7.,length(vd)); a*=smoothstep(.05,.5,abs(dot(normalize(cross(dFdx(vP),dFdy(vP))),normalize(vd))))*smoothstep(0.,.2,vQ.x); o=vec4(vec3(1.,.82,.62)*a*(.4+n)*.028*d*uExp,0.); }`
+/** Lichtkegels onder lampen en ramen, alle in één tekenopdracht */
+export const CONE_VS = /* glsl */ `in vec4 aC; in vec2 aH; out vec3 vN, vP; out vec4 vC; out vec2 vH; void main(){ vP=position; vN=normal; vC=aC; vH=aH; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`
+export const CONE_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; in vec3 vN, vP; in vec4 vC; in vec2 vH; out vec4 o; FLICK
+void main(){ vec3 d=cameraPosition-vP; float l=length(d); float f=abs(dot(normalize(vN),d/l)); float n=texture(tN,vec2(vP.x+vP.z,vP.y*.8)*.13+vec2(uT*.012,uT*.02)).r; float h=vH.x; float a=f*f*f*pow(1.-h,1.6)*smoothstep(0.,.04,h)*smoothstep(.4,3.5,l)*(.25+n*1.5); o=vec4(vC.rgb*a*vC.a*.17*flick(uT,vH.y)*uExp,0.); }`
+/** Haze uit de oppakpunten: per punt een opstijgende sliert die naar de kijker draait, en een laag die over de vloer uitloopt */
+export const HAZE_VS = /* glsl */ `in vec4 aP, aC; uniform float uK[32]; out vec2 vQ; out vec4 vC; out float vK, vS;
+void main(){ int id=int(aP.w+.5); vK=uK[id]; vS=float(id); if(vK<.01){ gl_Position=vec4(2.,2.,2.,1.); return; } vec3 c=aP.xyz, w; vC=aC; vQ=position.xy; vec3 s=normalize(vec3(cameraPosition.z-c.z,0.,c.x-cameraPosition.x)+1e-4);
+  if(position.z<.5) w=c+s*position.x*aC.a*.95+vec3(0.,(position.y*.5+.5)*aC.a*2.7+.03,0.); else w=c+vec3(position.x,.0,position.y)*aC.a*1.7+vec3(0.,.075,0.);
+  vC.a=position.z*2.; float l=distance(cameraPosition,w); vK*=smoothstep(.35,1.8,l); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); if(position.z>.5) gl_Position.z-=.0006*gl_Position.w; }`
+export const HAZE_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; in vec2 vQ; in vec4 vC; in float vK, vS; out vec4 o;
+void main(){ float a; if(vC.a>1.){ float r=length(vQ); if(r>1.) discard; vec2 u=vQ*.42+vS*.37; float n=texture(tN,u-vQ*.0+vec2(uT*.018,-uT*.013)).r, m=texture(tN,vQ*.9-vec2(uT*.03,-uT*.021)+vS*.11).r; a=(1.-r*r)*(1.-r)*smoothstep(.30,.72,n*.6+m*.5)*1.15; }
+  else { float y=vQ.y*.5+.5; vec2 u=vec2(vQ.x*.30+vS*.37,y*.55-uT*.085); float n=texture(tN,u).r, x=vQ.x+(n-.5)*1.1*y, m=texture(tN,vec2(x*.62-vS*.21,y*1.05-uT*.15)).r; float w=.42+.42*y; a=pow(smoothstep(1.,0.,abs(x)/w),1.5)*smoothstep(0.,.07,y)*pow(1.-y,1.25)*(.22+1.9*smoothstep(.34,.70,n*.45+m*.62))*smoothstep(1.,.75,abs(vQ.x)); }
+  a*=vK; o=vec4(vC.rgb*a*.58*uExp,min(.45,a*.32)); }`
 export const SKY_VS = /* glsl */ `out vec2 vQ; void main(){ vQ=uv; vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position=p.xyww; }`
 export const SKY_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform float uExp; in vec2 vQ; out vec4 o; void main(){ vec3 c=texture(t,vQ).rgb; vec2 e=smoothstep(vec2(0.),vec2(.06),vQ)*smoothstep(vec2(1.),vec2(.94),vQ); float k=smoothstep(.10,.24,max(c.r,c.g)); o=vec4(pow(c,vec3(2.2))*k*.62*e.x*e.y*uExp,1.); }`
 /** Plasmaveld op de vloer: wervelend, met een felle rand */
@@ -151,3 +178,6 @@ export const HOLE_FS = /* glsl */ `precision highp float; uniform sampler2D tN; 
   float f=pow(1.-abs(dot(normalize(vN),normalize(cameraPosition-vW))),3.); o=vec4(vec3(1.,.55,.16)*f*2.4*uK*uExp,1.);
 #endif
 }`
+
+/** Zelfde flikkering voor de kegel als voor de lamp zelf */
+export const FLICK = COMMON.split('\n').find(l => l.startsWith('float flick('))!

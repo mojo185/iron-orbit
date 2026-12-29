@@ -12,6 +12,7 @@ for name in ('arena', 'crane'):
     print(name, 'lagen', np.unique(lay), 'gloed', np.unique(emi.round(2), axis=0)[:12].tolist())
     a = me.attributes.new('_LAY', 'FLOAT', 'CORNER'); a.data.foreach_set('value', lay[face].astype('f4'))
     a = me.attributes.new('_EMI', 'FLOAT_COLOR', 'CORNER'); a.data.foreach_set('color', emi[face].ravel())
+    q = np.empty(n * 2, 'f4'); me.uv_layers['T'].data.foreach_get('uv', q); print('uv', q.min(), q.max()); me.uv_layers['T'].data.foreach_set('uv', q / 40 + .5) # zo past het in 16 bits; de shader rekent terug
     me.materials.clear(); bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True)
     bpy.ops.export_scene.gltf(filepath=O + name + '.glb', use_selection=True, export_apply=False, export_tangents=False, export_materials='NONE', export_yup=True, export_animations=False, export_attributes=True)
 im = bpy.data.images.load(O + 'env0.exr'); im.colorspace_settings.name = 'Non-Color'

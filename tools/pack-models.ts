@@ -33,7 +33,7 @@ for (const n of process.argv.slice(2)) {
       pattern: /^(POSITION|NORMAL|TEXCOORD|JOINTS|WEIGHTS)(_\d+)?$/,
       quantizePosition: 14,
       quantizeNormal: 8,
-      quantizeTexcoord: 14
+      quantizeTexcoord: n === 'arena' || n === 'crane' ? 16 : 14
     }),
     reorder({ encoder: MeshoptEncoder, target: 'size' })
   )

@@ -249,8 +249,8 @@ function envCube(r: T.WebGLRenderer, b: ImageBitmap) {
   return rt.texture
 }
 function noiseTex() {
-  const S = 128,
-    d = new Uint8Array(S * S),
+  const S = 256,
+    d = new Uint8Array(S * S * 2),
     g = (n: number, seed: number) => {
       const a = new Float32Array(n * n)
       let q = seed
@@ -277,9 +277,11 @@ function noiseTex() {
         v += w * ((A(i, j) * (1 - fx) + A(i + 1, j) * fx) * (1 - fy) + (A(i, j + 1) * (1 - fx) + A(i + 1, j + 1) * fx) * fy)
         w *= 0.55
       }
-      d[y * S + x] = Math.max(0, Math.min(255, (v / 1.0 - 0.08) * 255))
+      d[(y * S + x) * 2] = Math.max(0, Math.min(255, (v / 1.0 - 0.08) * 255))
     }
-  const t = new T.DataTexture(d, S, S, T.RedFormat)
+  // tweede kanaal: hetzelfde patroon vier keer fijner, zodat één keer uitlezen twee schalen geeft
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) d[(y * S + x) * 2 + 1] = d[(((y * 4 + 37) % S) * S + ((x * 4 + 91) % S)) * 2]
+  const t = new T.DataTexture(d, S, S, T.RGFormat)
   t.wrapS = t.wrapT = T.RepeatWrapping
   t.minFilter = T.LinearMipmapLinearFilter
   t.magFilter = T.LinearFilter
