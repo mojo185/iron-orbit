@@ -127,16 +127,40 @@ const duel = (wep: number, d = 8) => {
   run(0.1)
   return { w, a, b, ev, run }
 }
-test('Cascade: bollen doen 15 schade, het veld 20 per seconde', () => {
+test('Cascade: bollen doen 24 schade, het veld 45 per seconde', () => {
   const q = duel(W.cascade)
   q.run(0.02, BTN.fire)
   q.run(0.5)
-  assert.equal(q.b.health, 85)
+  assert.equal(q.b.health, 76)
   const f = duel(W.cascade)
   f.run(0.02, BTN.alt, -0.05)
-  f.run(4.5)
-  assert.ok(f.b.health >= 35 && f.b.health <= 50, 'leven ' + f.b.health)
+  f.run(1.9)
+  assert.ok(f.b.health >= 20 && f.b.health <= 70, 'leven ' + f.b.health)
+  f.run(2.6)
   assert.equal(f.w.projs.length, 0)
+})
+test('schade hangt af van de raakplek en het wapen', () => {
+  // Static: hoofd telt dubbel, benen minder
+  const shot = (pitch: number, wep = 0) => {
+    const q = duel(wep, 5)
+    q.w.rng.next = () => 0.5
+    q.run(0.02, BTN.fire, pitch)
+    return q
+  }
+  const loss = (q: ReturnType<typeof duel>) => [q.ev.find(e => e.e === 'hurt')?.part, 100 - q.b.health]
+  const [head, dh] = loss(shot(0)),
+    [body, db] = loss(shot(-0.1)),
+    [leg, dl] = loss(shot(-0.24))
+  assert.equal(head, 'head')
+  assert.ok(body === 'torso')
+  assert.ok(String(leg).startsWith('leg'))
+  assert.ok((dh as number) === 2 * (db as number) && (dl as number) < (db as number), `${dh} ${db} ${dl}`)
+  // Longwave: romp of hoofd is raak, in het been overleef je
+  assert.ok(!shot(-0.1, W.longwave).b.alive)
+  assert.ok(shot(-0.24, W.longwave).b.alive)
+  // elk snel wapen heeft hooguit zeven rompschoten nodig, elk zwaar wapen een voltreffer
+  for (const i of [W.static, W.cascade, W.tether]) assert.ok(WEAPONS[i].fire.damage * 7 >= 100)
+  for (const i of [W.comet, W.longwave, W.payload, W.geode]) assert.ok(WEAPONS[i].fire.damage >= 100)
 })
 test('Payload: stuitert en ontploft na 2 s, splintergranaat valt in vieren', () => {
   const q = duel(W.payload, 14)
@@ -153,10 +177,10 @@ test('Payload: stuitert en ontploft na 2 s, splintergranaat valt in vieren', () 
   assert.equal(c.ev.filter(e => e.e === 'spawnProj' && e.q.kind === K.shrapnel).length, 4)
   assert.equal(c.w.projs.length, 0)
 })
-test('Tether: straal 110 per seconde tot 20 m, haak trekt naar de muur', () => {
+test('Tether: straal 170 per seconde tot 20 m, haak trekt naar de muur', () => {
   const q = duel(W.tether)
-  q.run(0.5, BTN.fire)
-  assert.ok(q.b.health <= 50 && q.b.health >= 34, 'leven ' + q.b.health)
+  q.run(0.4, BTN.fire, -0.08)
+  assert.ok(q.b.health <= 50 && q.b.health >= 10, 'leven ' + q.b.health)
   const far = duel(W.tether, 21.5)
   far.run(0.5, BTN.fire)
   assert.equal(far.b.health, 100)
@@ -184,7 +208,7 @@ test('Geode: kristal plakt en ontploft op bevel', () => {
   assert.equal(q.w.projs.length, 0)
   assert.ok(q.b.health < 90, 'leven ' + q.b.health)
 })
-test('Singularity: trekt aan en doet 150 schade, de golf duwt zonder schade, komt na 90 s terug', () => {
+test('Singularity: trekt aan en doet 200 schade, de golf duwt zonder schade, komt na 90 s terug', () => {
   const q = duel(W.singularity, 9)
   q.b.body.pos[2] = 4.5
   q.run(0.02, BTN.fire, -0.25)

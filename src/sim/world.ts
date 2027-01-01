@@ -28,8 +28,23 @@ export type Fire = {
   max?: number
   pull?: number
 }
-export type Weapon = { id: string; name: string; color: string; ammo: number; maxAmmo: number; range: number; fire: Fire; alt: Fire }
+export type Weapon = {
+  id: string
+  name: string
+  color: string
+  ammo: number
+  maxAmmo: number
+  range: number
+  hit: { head: number; torso: number; arm: number; leg: number }
+  fire: Fire
+  alt: Fire
+}
 export const WEAPONS = R.weapons as unknown as Weapon[]
+/** Hoeveel een rechtstreekse treffer telt: hoofd meer, armen en benen minder */
+export const hitFactor = (w: number, p: Part) => {
+  const k = WEAPONS[w].hit
+  return p === 'head' ? k.head : p === 'torso' ? k.torso : p[0] === 'a' ? k.arm : k.leg
+}
 export const PROJ = ['orb', 'disc', 'rocket', 'mine', 'plasma', 'field', 'grenade', 'cluster', 'shrapnel', 'crystal', 'hole']
 export const K = { orb: 0, disc: 1, rocket: 2, mine: 3, plasma: 4, field: 5, grenade: 6, cluster: 7, shrapnel: 8, crystal: 9, hole: 10 }
 /** Zwaartekracht per soort projectiel */
@@ -363,7 +378,7 @@ export class World {
       return
     }
     const ends: { p: V3; n: V3; hit: number }[] = [],
-      dmg = new Map<Player, { n: number; at: V3; part: Part }>(),
+      dmg = new Map<Player, { n: number; k: number; at: V3; part: Part }>(),
       right = norm(cross(d, [0, 1, 0])),
       up = cross(right, d),
       n = f.pellets ?? 1
@@ -377,9 +392,13 @@ export class World {
       let r = this.trace(eye, dir, w.range, p, p.ping),
         from = eye
       if (r.player) {
-        const o = dmg.get(r.player)
-        if (o) o.n++
-        else dmg.set(r.player, { n: 1, at: r.p, part: r.part })
+        const o = dmg.get(r.player),
+          k = hitFactor(wi, r.part)
+        if (o) {
+          // elke scherf telt voor de plek die hij raakt
+          o.n++
+          o.k += k
+        } else dmg.set(r.player, { n: 1, k, at: r.p, part: r.part })
       } else if (f.kind === 'pierce' && r.wall) {
         // één dunne muur doorboren
         for (let s = 0.15; s <= f.wall!; s += 0.15) {
@@ -388,7 +407,7 @@ export class World {
             ends.push({ p: r.p, n: r.n, hit: -1 })
             from = q
             r = this.trace(q, dir, w.range, p, p.ping)
-            if (r.player) dmg.set(r.player, { n: 1, at: r.p, part: r.part })
+            if (r.player) dmg.set(r.player, { n: 1, k: hitFactor(wi, r.part), at: r.p, part: r.part })
             break
           }
         }
@@ -399,7 +418,7 @@ export class World {
     this.events.push({ e: 'shot', p: p.id, w: wi, alt, a: mz, ends })
     for (const [o, q] of dmg) {
       const vol = q.n > 5
-      this.damage(o, p, f.damage * q.n, d, (f.knock ?? 0) * q.n, wi, q.at, q.part, vol)
+      this.damage(o, p, f.damage * q.k, d, (f.knock ?? 0) * q.n, wi, q.at, q.part, vol)
     }
   }
   launch(q: Proj) {
@@ -552,7 +571,7 @@ export class World {
       if (r.player) {
         if (q.kind === 1) {
           const wasDir = d
-          this.damage(r.player, owner, f.damage, wasDir, f.knock!, q.wep, r.p, r.part, false)
+          this.damage(r.player, owner, f.damage * hitFactor(q.wep, r.part), wasDir, f.knock!, q.wep, r.p, r.part, false)
           this.gone(q, r.p)
           return
         }
@@ -694,7 +713,7 @@ export class World {
     this.events.push({ e: 'boom', id: q.id, p: [...q.pos], w: q.wep, alt: q.alt, n })
     if (direct) {
       const d = norm(add(norm(sub(centerOf(direct), q.pos)), [0, 0.35, 0]))
-      this.damage(direct, owner, f.damage, d, f.knock!, q.wep, q.pos, part!, true)
+      this.damage(direct, owner, f.damage * hitFactor(q.wep, part!), d, f.knock!, q.wep, q.pos, part!, true)
     }
     const rad = f.radius!
     if (!rad) return

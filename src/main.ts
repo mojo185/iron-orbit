@@ -524,8 +524,9 @@ class Game {
       case 'hurt': {
         if (seen && e.p !== me) st.hit(e.p, e.at, e.dir, e.dmg)
         if (e.by === me && e.p !== me) {
-          this.ui.hit(false)
-          a.play('tick', 0.5, undefined, 1 + Math.min(0.5, e.dmg / 120))
+          const head = e.part === 'head'
+          this.ui.hit(false, head)
+          a.play('tick', head ? 0.8 : 0.5, undefined, (head ? 1.35 : 1) + Math.min(0.5, e.dmg / 120))
         }
         if (e.p === me) {
           st.hurt = Math.min(1, st.hurt + Math.min(0.25, e.dmg / 50) + e.dmg / 70)

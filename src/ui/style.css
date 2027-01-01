@@ -119,6 +119,9 @@ body:has(#menu:not([hidden])) #hud {
   stroke-width: 3;
   opacity: 0;
 }
+#cross .hit.head {
+  stroke: #ffc83c;
+}
 #cross .hit.kill {
   stroke: #ff5136;
 }

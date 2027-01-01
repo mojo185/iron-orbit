@@ -158,11 +158,11 @@ export class Ui {
   private hitA?: Animation
   private msgA?: Animation
   // animaties opnieuw starten zonder de browser de hele pagina te laten uitmeten; dat gaf een hapering bij elke treffer
-  hit(kill: boolean) {
+  hit(kill: boolean, head = false) {
     const e = document.querySelector('#cross .hit')!
     if (this.hitA?.id === 'kill' && !kill && this.hitA.playState === 'running') return
     this.hitA?.cancel()
-    e.setAttribute('class', kill ? 'hit kill' : 'hit')
+    e.setAttribute('class', kill ? 'hit kill' : head ? 'hit head' : 'hit')
     this.hitA = e.animate(
       [
         { opacity: 1, transform: 'scale(0.8)' },

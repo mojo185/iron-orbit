@@ -7,7 +7,7 @@
     "health": 100,
     "maxHealth": 200,
     "maxArmor": 100,
-    "armorAbsorb": 0.6667,
+    "armorAbsorb": 0.5,
     "respawn": 2.0,
     "spawnProtect": 1.0
   },
@@ -37,16 +37,17 @@
       "ammo": -1,
       "maxAmmo": -1,
       "range": 90,
-      "fire": { "kind": "hitscan", "damage": 9, "interval": 0.125, "spread": 0.6, "pellets": 1, "knock": 0.6 },
+      "hit": { "head": 2, "torso": 1, "arm": 0.85, "leg": 0.75 },
+      "fire": { "kind": "hitscan", "damage": 18, "interval": 0.125, "spread": 0.6, "pellets": 1, "knock": 0.6 },
       "alt": {
         "kind": "projectile",
         "proj": "orb",
-        "damage": 45,
+        "damage": 80,
         "interval": 0.9,
         "charge": 0.45,
         "speed": 42,
         "radius": 1.6,
-        "splash": 30,
+        "splash": 55,
         "knock": 5
       }
     },
@@ -58,11 +59,12 @@
       "ammo": 12,
       "maxAmmo": 30,
       "range": 45,
-      "fire": { "kind": "hitscan", "damage": 9, "interval": 1.0, "spread": 4.6, "pellets": 10, "knock": 1.3 },
+      "hit": { "head": 1.5, "torso": 1, "arm": 0.9, "leg": 0.8 },
+      "fire": { "kind": "hitscan", "damage": 13, "interval": 1.0, "spread": 4.6, "pellets": 10, "knock": 1.3 },
       "alt": {
         "kind": "projectile",
         "proj": "disc",
-        "damage": 50,
+        "damage": 80,
         "interval": 1.0,
         "speed": 38,
         "bounces": 3,
@@ -79,24 +81,25 @@
       "ammo": 8,
       "maxAmmo": 24,
       "range": 120,
+      "hit": { "head": 1.25, "torso": 1, "arm": 1, "leg": 1 },
       "fire": {
         "kind": "projectile",
         "proj": "rocket",
-        "damage": 100,
+        "damage": 130,
         "interval": 0.9,
         "speed": 30,
         "radius": 4.2,
-        "splash": 92,
+        "splash": 115,
         "knock": 13
       },
       "alt": {
         "kind": "projectile",
         "proj": "mine",
-        "damage": 80,
+        "damage": 115,
         "interval": 0.9,
         "speed": 26,
         "radius": 4.6,
-        "splash": 80,
+        "splash": 115,
         "knock": 13,
         "hover": 0.7,
         "life": 15
@@ -110,8 +113,9 @@
       "ammo": 8,
       "maxAmmo": 24,
       "range": 160,
-      "fire": { "kind": "hitscan", "damage": 80, "interval": 1.5, "spread": 0, "pellets": 1, "knock": 7 },
-      "alt": { "kind": "pierce", "damage": 50, "interval": 1.5, "spread": 0, "pellets": 1, "knock": 5, "wall": 1.2 }
+      "hit": { "head": 2, "torso": 1, "arm": 0.8, "leg": 0.7 },
+      "fire": { "kind": "hitscan", "damage": 100, "interval": 1.5, "spread": 0, "pellets": 1, "knock": 7 },
+      "alt": { "kind": "pierce", "damage": 75, "interval": 1.5, "spread": 0, "pellets": 1, "knock": 5, "wall": 1.2 }
     },
     {
       "id": "cascade",
@@ -121,10 +125,11 @@
       "ammo": 40,
       "maxAmmo": 100,
       "range": 60,
+      "hit": { "head": 1.5, "torso": 1, "arm": 0.9, "leg": 0.8 },
       "fire": {
         "kind": "projectile",
         "proj": "plasma",
-        "damage": 15,
+        "damage": 24,
         "interval": 0.125,
         "speed": 42,
         "radius": 0,
@@ -134,7 +139,7 @@
       "alt": {
         "kind": "projectile",
         "proj": "field",
-        "damage": 20,
+        "damage": 45,
         "interval": 0.9,
         "use": 10,
         "speed": 20,
@@ -152,25 +157,26 @@
       "ammo": 6,
       "maxAmmo": 18,
       "range": 32,
+      "hit": { "head": 1.25, "torso": 1, "arm": 1, "leg": 1 },
       "fire": {
         "kind": "projectile",
         "proj": "grenade",
-        "damage": 90,
+        "damage": 125,
         "interval": 0.8,
         "speed": 25,
         "radius": 4.4,
-        "splash": 90,
+        "splash": 115,
         "knock": 12,
         "life": 2
       },
       "alt": {
         "kind": "projectile",
         "proj": "cluster",
-        "damage": 30,
+        "damage": 55,
         "interval": 1,
         "speed": 23,
         "radius": 2.9,
-        "splash": 30,
+        "splash": 55,
         "knock": 6,
         "life": 1,
         "pieces": 4
@@ -184,7 +190,8 @@
       "ammo": 50,
       "maxAmmo": 100,
       "range": 20,
-      "fire": { "kind": "hitscan", "damage": 11, "interval": 0.1, "spread": 0, "pellets": 1, "knock": 0.35 },
+      "hit": { "head": 1.5, "torso": 1, "arm": 0.9, "leg": 0.8 },
+      "fire": { "kind": "hitscan", "damage": 17, "interval": 0.1, "spread": 0, "pellets": 1, "knock": 0.35 },
       "alt": { "kind": "hook", "damage": 0, "interval": 0 }
     },
     {
@@ -195,19 +202,20 @@
       "ammo": 8,
       "maxAmmo": 20,
       "range": 40,
+      "hit": { "head": 1.25, "torso": 1, "arm": 1, "leg": 1 },
       "fire": {
         "kind": "projectile",
         "proj": "crystal",
-        "damage": 90,
+        "damage": 110,
         "interval": 0.7,
         "speed": 34,
         "radius": 3.8,
-        "splash": 90,
+        "splash": 100,
         "knock": 11,
         "life": 25,
         "max": 6
       },
-      "alt": { "kind": "detonate", "damage": 90, "interval": 0.35 }
+      "alt": { "kind": "detonate", "damage": 110, "interval": 0.35 }
     },
     {
       "id": "singularity",
@@ -217,6 +225,7 @@
       "ammo": 2,
       "maxAmmo": 2,
       "range": 60,
+      "hit": { "head": 1, "torso": 1, "arm": 1, "leg": 1 },
       "fire": {
         "kind": "projectile",
         "proj": "hole",
@@ -224,7 +233,7 @@
         "interval": 1.3,
         "speed": 20,
         "radius": 6,
-        "splash": 150,
+        "splash": 200,
         "knock": 14,
         "life": 1.7,
         "pull": 62
@@ -233,7 +242,7 @@
     }
   ],
   "hook": { "range": 25, "speed": 21, "accel": 170, "cooldown": 0.7, "max": 2.6 },
-  "selfDamage": 0.45,
+  "selfDamage": 0.36,
   "items": {
     "shard": { "respawn": 5 },
     "comet": { "respawn": 5 },
