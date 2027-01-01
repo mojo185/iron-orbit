@@ -1,4 +1,4 @@
-# pack.py tegels|licht|overig|modellen : maakt de kleine spelbestanden in public/a/
+# pack.py tegels|licht <map>|overig <map>|modellen : maakt de kleine spelbestanden in public/a/
 import sys, os, json, subprocess, numpy as np
 from PIL import Image
 O = '/tmp/out/'; HERE = os.path.dirname(os.path.abspath(__file__)); PUB = HERE + '/../../public/a/'; os.makedirs(PUB, exist_ok=True); K = '/tmp/ktx/KTX-Software-4.4.0-Linux-x86_64/'; ENV = {**os.environ, 'LD_LIBRARY_PATH': K + 'lib'}
@@ -18,13 +18,14 @@ if M == 'tegels':
         fa.append(f'{O}t_{l}_a.png'); save(fa[-1], srgb(np.clip(d, 0, 1)))
         n = g('n', 512); r = g('r', 512)[..., :1]; r = ro[0] + r * (ro[1] - ro[0]); fb.append(f'{O}t_{l}_b.png'); save(fb[-1], np.concatenate([n[..., :2], r, np.full_like(r, met)], -1))
     tok('tiles_a.ktx2', fa, *ETC, '--layers', str(len(fa))); tok('tiles_b.ktx2', fb, *UAS, '--layers', str(len(fb)))
+if M in ('licht', 'overig'): O += sys.argv[2] + '/'; PUB += sys.argv[2] + '/'; os.makedirs(PUB, exist_ok=True)
 if M == 'licht':
     a = np.load(O + 'lm.npy')[::-1]; print('licht', np.percentile(a, [5, 50, 95, 99.8])); k = 8.0; save(O + 'lm.png', np.sqrt(np.clip(a / k, 0, 1)))
     tok('lm.ktx2', [O + 'lm.png'], '--encode', 'uastc', '--uastc_quality', '2', '--uastc_rdo_l', '.8', '--zcmp', '19', '--assign_oetf', 'linear')
     d = np.load(O + 'dir.npy')[::-1]; e = np.maximum(d[..., :1], 1e-3); g = np.clip((d[..., 1:] - d[..., :1]) / e / .75, -1, 1); save(O + 'dir.png', g * .5 + .5); tok('dir.ktx2', [O + 'dir.png'], '--encode', 'etc1s', '--clevel', '3', '--qlevel', '220', '--assign_oetf', 'linear')
 if M == 'overig':
     p = np.load(O + 'probe.npy'); G = json.load(open(O + 'probe.json')); json.dump({**G, 'k': 8}, open(PUB + 'probe.json', 'w'), separators=(',', ':')); save(PUB + 'probe.png', np.sqrt(np.clip(p / 8, 0, 1)))
-    s = Image.open('/tmp/work/saturn.png').convert('RGB').resize((1300, 850), Image.LANCZOS); s.save(PUB + 'saturn.webp', quality=82)
+    if sys.argv[2] == 'drydock9': s = Image.open('/tmp/work/saturn.png').convert('RGB').resize((1300, 850), Image.LANCZOS); s.save(HERE + '/../../public/a/saturn.webp', quality=82)
 if M == 'modellen':
     for n in sys.argv[2:]:
         big = n in ('breaker', 'relay'); tok(n + '_a.ktx2', [O + n + '_a.png'], *ETC); im = Image.open(O + n + '_b.png'); im = im if big else Image.merge('RGBA', [c.resize((640, 640), Image.LANCZOS) for c in im.split()]); im.save(O + n + '_b2.png'); tok(n + '_b.ktx2', [O + n + '_b2.png'], *UAS)

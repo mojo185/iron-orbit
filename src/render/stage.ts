@@ -377,7 +377,7 @@ export class Stage {
       B: number[] = []
     let s = 7
     const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
-    for (let i = 0; i < 1100; i++) {
+    for (let i = 0; i < 1900; i++) {
       const y = rnd() * 1.5 - 0.5,
         a = rnd() * 6.2832,
         k = Math.sqrt(Math.max(0, 1 - y * y))
@@ -402,8 +402,8 @@ export class Stage {
       new T.SphereGeometry(1, 64, 40),
       far(S.MOON_VS, S.MOON_FS, { tN: { value: A.noise }, uSun: { value: new V(0.52, 0.72, 0.46).normalize() } })
     )
-    moon.scale.setScalar(300)
-    moon.position.set(70, -365, 60)
+    moon.scale.setScalar(3000)
+    moon.position.set(350, -3065, -420)
     moon.renderOrder = 0.5
     moon.frustumCulled = false
     this.world.add(stars, moon)
