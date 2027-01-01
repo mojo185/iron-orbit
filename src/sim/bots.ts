@@ -539,7 +539,7 @@ export class Bots {
       bd = 1e9
     void L
     for (const o of W.players) {
-      if (o === p || !o.alive) continue
+      if (o === p || !o.alive || W.friends(p, o)) continue
       const d = dist(eye, centerOf(o))
       let s = d * (o.id === b.target ? 0.65 : 1) * (0.7 + o.health / 330)
       const dir = norm(sub(centerOf(o), eye)),
@@ -596,7 +596,7 @@ export class Bots {
       item = -1
     }
     if (goal < 0) {
-      const o = W.players.filter(x => x !== p && x.alive)
+      const o = W.players.filter(x => x !== p && x.alive && !W.friends(p, x))
       goal =
         o.length && this.rng.next() < 0.5 + b.style * 0.4
           ? this.nav.near(this.rng.pick(o).body.pos)

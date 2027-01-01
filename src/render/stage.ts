@@ -1,6 +1,7 @@
 // Het toneel: arena, personages, wapen in beeld, losse delen en nabewerking
 import * as T from 'three'
-import type { Assets, MapAssets } from './assets.ts'
+import type { Assets, MapAssets, Model } from './assets.ts'
+import { skinOf } from '../skins.ts'
 import { Fx, type U, WCOL } from './fx.ts'
 import { GpuTimer } from './pace.ts'
 import { type PilotKit, type PoseIn, Poser, PIECES, limbBones, makeKit } from './pilot.ts'
@@ -12,10 +13,20 @@ import type { Look } from '../maps.ts'
 export type Quality = 0 | 1 | 2
 export type Gore = 'vol' | 'beperkt' | 'uit'
 type Mat = T.ShaderMaterial
+/** Van dit personage zijn de handen van dichtbij uitgewerkt; de andere skins lenen ze in hun eigen kleur */
+const HANDS = 'relay'
+/** Lakkleur van rood en blauw */
+const TEAM: V3[] = [
+  [0.58, 0.035, 0.016],
+  [0.028, 0.14, 0.72]
+]
 const V = T.Vector3
 type Actor = {
   id: number
   team: number
+  /** Gevraagd personage; kit is wat er nu staat, want ophalen kan even duren */
+  skin: string
+  kit: PilotKit
   poser: Poser
   mesh: T.Mesh
   gun: T.Mesh
@@ -55,7 +66,9 @@ type Gib = {
 }
 export type FrameActor = {
   id: number
+  /** 0 rood, 1 blauw, -1 buiten een teamspel */
   team: number
+  skin: string
   pos: V3
   yaw: number
   pitch: number
@@ -95,7 +108,8 @@ export class Stage {
   LC = [0, 1, 2, 3].map(() => new V())
   caps = [0, 1, 2, 3, 4, 5].map(() => new T.Vector4())
   actors = new Map<number, Actor>()
-  kits: PilotKit[]
+  kits = new Map<string, PilotKit>()
+  private loading = new Map<string, Promise<void>>()
   gibs: Gib[] = []
   crane!: T.Mesh
   craneAmb = amb6()
@@ -124,6 +138,7 @@ export class Stage {
     sw: number
     kick: number
     bob: number
+    skin: string
     team: number
     swayX: number
     swayY: number
@@ -152,7 +167,7 @@ export class Stage {
   zoom = 0
   glowGeo = new T.SphereGeometry(1, 12, 8)
   blobT = 0
-  constructor(r: T.WebGLRenderer, A: Assets, col: Collider, q: Quality) {
+  constructor(r: T.WebGLRenderer, A: Assets, col: Collider, q: Quality, first: string, model: Model, relay: Model) {
     this.r = r
     this.A = A
     this.q = q
@@ -194,14 +209,14 @@ export class Stage {
         0.62 * Math.min(1.6, 0.06 + (la[2].x * 0.3 + la[2].y * 0.6 + la[2].z * 0.1) * 0.8 + (la[0].y + la[1].y + la[4].y + la[5].y) * 0.05)
       )
     }
-    this.kits = A.pilots.map(makeKit)
-    // ruime bol om elke houding en val, zodat wie buiten beeld staat niet wordt getekend
-    for (const k of this.kits) k.model.geo.boundingSphere = new T.Sphere(new V(0, 1, 0), 2.1)
     this.flesh = fleshKit()
     // ---- eigen wapen en armen
-    const fpm = this.modelMat(A.pilots[0].a, A.pilots[0].b, true, true),
+    this.addKit(first, model)
+    if (first !== HANDS) this.addKit(HANDS, relay)
+    const own = this.kit(first),
+      fpm = this.modelMat(own.model.a, own.model.b, true, true),
       fgm = this.modelMat(A.guns[0].a, A.guns[0].b, false, true),
-      arms = new T.Mesh(this.kits[0].arms, fpm),
+      arms = new T.Mesh(own.arms, fpm),
       gun = new T.Mesh(A.guns[0].geo, fgm),
       group = new T.Group()
     arms.frustumCulled = gun.frustumCulled = false
@@ -215,14 +230,15 @@ export class Stage {
       group,
       arms,
       gun,
-      poser: new Poser(A.pilots[0].rig!),
+      poser: new Poser(own.model.rig!),
       mat: fpm,
       gmat: fgm,
       wep: 0,
       sw: 1,
       kick: 0,
       bob: 0,
-      team: 0,
+      skin: first,
+      team: -1,
       swayX: 0,
       swayY: 0,
       light: null
@@ -231,7 +247,7 @@ export class Stage {
     fpm.uniforms.uTint.value.set(0.6, 0.6, 0.62, 1)
     fpm.uniforms.uAmb.value = fam
     fgm.uniforms.uAmb.value = fam
-    this.setTeam(0)
+    this.setSelf(first, -1)
     this.tri = new T.Mesh(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)))
     this.tri.frustumCulled = false
     this.pscene.add(this.tri)
@@ -502,6 +518,7 @@ export class Stage {
         uAmb: { value: amb6() },
         uGlow: { value: new V() },
         uTint: { value: new T.Vector4(1, 1, 1, 1) },
+        uTeam: { value: new T.Vector4(0, 0, 0, 0) },
         uBlood: { value: 0 },
         uFade: { value: 0 },
         uEm: { value: 3.2 },
@@ -519,6 +536,7 @@ export class Stage {
     // eigen lichtwaarden terug; een deel en zijn breukvlak delen ze zolang ze in gebruik zijn
     u.uAmb.value = m.userData.amb ??= u.uAmb.value
     u.uTint.value.set(1, 1, 1, 1)
+    u.uTeam.value.set(0, 0, 0, 0)
     u.uGlow.value.set(0, 0, 0)
     u.tA.value = a
     u.tB.value = b
@@ -767,12 +785,13 @@ export class Stage {
         o.frustumCulled = false
         g.add(o)
       }
-    for (const t of [A.tA, A.tB, A.saturn, A.noise, ...[...A.guns, ...A.pilots].flatMap(m => [m.a, m.b])]) this.r.initTexture(t)
+    for (const t of [A.tA, A.tB, A.saturn, A.noise, ...[...A.guns, ...[...this.kits.values()].map(k => k.model)].flatMap(m => [m.a, m.b])])
+      this.r.initTexture(t)
     const mats: Mat[] = []
     for (let i = 0; i < this.maxGibs * 2 + 12; i++) mats.push(this.fleshMat())
     const next = () => mats[g.children.length % mats.length]
     for (const m of mats) add(this.flesh.stump, m)
-    for (const k of this.kits) {
+    for (const k of this.kits.values()) {
       for (const p of [...k.pieces, ...Object.values(k.limbs)]) add(p.geo, next())
       add(k.arms, next())
       add(k.model.geo, next())
@@ -796,15 +815,70 @@ export class Stage {
     this.scale = k
     this.targets(false)
   }
-  actor(id: number, team: number): Actor {
+  /** Het personage zelf, of zolang dat er nog niet is een ander dat er wel staat */
+  kit(id: string): PilotKit {
+    return this.kits.get(id) ?? this.kits.values().next().value!
+  }
+  /** Haalt personages op en zet ze klaar op de videokaart, zodat er in het spel niets hapert */
+  need(ids: Iterable<string>): Promise<void> {
+    const all: Promise<void>[] = []
+    for (const id of new Set(ids)) {
+      if (this.kits.has(id)) continue
+      let p = this.loading.get(id)
+      if (!p) {
+        p = this.A.skin(id)
+          .then(m => this.addKit(id, m))
+          .finally(() => setTimeout(() => this.loading.delete(id), this.kits.has(id) ? 0 : 5000))
+        this.loading.set(id, p)
+      }
+      all.push(p)
+    }
+    return Promise.all(all).then(() => {})
+  }
+  private addKit(id: string, m: Model) {
+    const k = makeKit(m)
+    // ruime bol om elke houding en val, zodat wie buiten beeld staat niet wordt getekend
+    m.geo.boundingSphere = new T.Sphere(new V(0, 1, 0), 2.1)
+    this.kits.set(id, k)
+    this.r.initTexture(m.a)
+    this.r.initTexture(m.b)
+    // één keer tekenen in een klein beeld zet ook alle losse delen op de videokaart
+    const s = new T.Scene(),
+      mat = this.loose(m.a, m.b),
+      t = (this.tiny ??= new T.WebGLRenderTarget(4, 4)),
+      old = this.r.getRenderTarget()
+    for (const geo of [...k.pieces.map(p => p.geo), ...Object.values(k.limbs).map(p => p.geo), k.arms, m.geo]) {
+      const o = new T.Mesh(geo, mat)
+      o.frustumCulled = false
+      s.add(o)
+    }
+    this.r.setRenderTarget(t)
+    this.r.render(s, this.cam)
+    this.r.setRenderTarget(old)
+    this.pool.push(mat)
+    if (this.fp?.skin === id) this.setSelf(id, this.fp.team)
+  }
+  private tiny?: T.WebGLRenderTarget
+  private paint(m: Mat, team: number) {
+    const c = team < 0 ? [0, 0, 0] : TEAM[team]
+    ;(m.uniforms.uTeam.value as T.Vector4).set(c[0], c[1], c[2], team < 0 ? 1 : 2)
+  }
+  actor(id: number, team: number, skin: string): Actor {
     let a = this.actors.get(id)
-    if (a && a.team === team) return a
+    if (a && a.skin === skin && a.kit === this.kit(skin)) {
+      if (a.team !== team) this.paint(a.mat, (a.team = team))
+      return a
+    }
+    // wie dood op de grond ligt, blijft liggen tot hij terugkomt
+    if (a && a.skin === skin && a.dead > 0) return a
+    if (!this.kits.has(skin)) this.need([skin]).catch(() => {})
     if (a) this.drop(id)
-    const k = this.kits[team],
+    const k = this.kit(skin),
       mat = this.modelMat(k.model.a, k.model.b, true),
       gm = this.modelMat(this.A.guns[0].a, this.A.guns[0].b),
       poser = new Poser(k.model.rig!)
     mat.uniforms.uB.value = poser.M
+    this.paint(mat, team)
     gm.uniforms.uAmb.value = mat.uniforms.uAmb.value
     mat.uniforms.uLift.value = gm.uniforms.uLift.value = 0.17
     const mesh = new T.Mesh(k.model.geo, mat),
@@ -814,6 +888,8 @@ export class Stage {
     a = {
       id,
       team,
+      skin,
+      kit: k,
       poser,
       mesh,
       gun,
@@ -854,13 +930,22 @@ export class Stage {
     }
     a.stumps = []
   }
-  setTeam(t: number) {
-    const f = this.fp
-    f.team = t
-    f.arms.geometry = this.kits[t].arms
-    f.mat.uniforms.tA.value = this.A.pilots[t].a
-    f.mat.uniforms.tB.value = this.A.pilots[t].b
-    f.poser = new Poser(this.A.pilots[t].rig!)
+  /** Eigen armen in beeld: personage en team */
+  setSelf(skin: string, team: number) {
+    const f = this.fp,
+      k = this.kits.get(skin === 'breaker' ? skin : HANDS) ?? this.kit(HANDS)
+    f.skin = skin
+    f.team = team
+    if (!this.kits.has(skin)) this.need([skin]).catch(() => {})
+    f.arms.geometry = k.arms
+    f.mat.uniforms.tA.value = k.model.a
+    f.mat.uniforms.tB.value = k.model.b
+    this.paint(f.mat, team)
+    if (team < 0 && k !== this.kits.get(skin)) {
+      const c = new T.Color(skinOf(skin).c).multiplyScalar(0.5)
+      ;(f.mat.uniforms.uTeam.value as T.Vector4).set(c.r, c.g, c.b, 2)
+    }
+    f.poser = new Poser(k.model.rig!)
     f.mat.uniforms.uB.value = f.poser.M
   }
   // ---------- per beeld
@@ -885,7 +970,7 @@ export class Stage {
       near: { d: number; p: V3 }[] = []
     for (const f of list) {
       seen.add(f.id)
-      const a = this.actor(f.id, f.team)
+      const a = this.actor(f.id, f.team, f.skin)
       this.animate(a, f, dt, f.id === me)
       if (f.alive) near.push({ d: Math.hypot(f.pos[0] - eye[0], f.pos[1] - eye[1], f.pos[2] - eye[2]), p: f.pos })
     }
@@ -1108,7 +1193,7 @@ export class Stage {
       me = !a.mesh.visible
     this.throwGun(a, dir)
     if (g === 'uit') {
-      this.shards(pos, a.team)
+      this.shards(pos, a.team, a.skin)
       a.hidden = true
       a.dead = 0
       return
@@ -1130,7 +1215,7 @@ export class Stage {
       return
     }
     if (gib) {
-      const kit = this.kits[a.team]
+      const kit = a.kit
       PIECES.forEach((_, i) =>
         this.addGib(
           a,
@@ -1160,7 +1245,7 @@ export class Stage {
     for (const p of parts) {
       if (p === 'torso') continue
       const b = limbBones(p)[0]
-      this.addGib(a, this.kits[a.team].limbs[p], b, c, dir, w === 0 || w === W.cascade ? 3 : 6, a.burn)
+      this.addGib(a, a.kit.limbs[p], b, c, dir, w === 0 || w === W.cascade ? 3 : 6, a.burn)
       const bone = p === 'head' ? 2 : p.startsWith('arm') ? b - 1 : 0,
         H = a.poser.H,
         off = H[b].clone(),
@@ -1177,9 +1262,7 @@ export class Stage {
   /** Tether: het lichaam verkoolt en valt in stukken uiteen, zonder bloed */
   char(a: Actor, c: V3, dir: V3) {
     const n0 = this.gibs.length
-    PIECES.forEach((_, i) =>
-      this.addGib(a, this.kits[a.team].pieces[i], PIECES[i].b[0], c, [dir[0] * 0.3, 0, dir[2] * 0.3], 2.2, [0.42, 0.11, 0.8])
-    )
+    PIECES.forEach((_, i) => this.addGib(a, a.kit.pieces[i], PIECES[i].b[0], c, [dir[0] * 0.3, 0, dir[2] * 0.3], 2.2, [0.42, 0.11, 0.8]))
     for (const g of this.gibs.slice(Math.min(n0, this.gibs.length - 1)))
       for (const m of [g.mat, g.m.userData.flesh as Mat | undefined])
         if (m && g.t === 0) {
@@ -1218,10 +1301,11 @@ export class Stage {
     force: number,
     glow: V3 | null = null
   ) {
-    const k = this.kits[a.team].model,
+    const k = a.kit.model,
       mat = this.loose(k.a, k.b, 0.08),
       m = new T.Mesh(s.geo, mat)
     mat.uniforms.uBlood.value = 0.75
+    this.paint(mat, a.team)
     m.matrixAutoUpdate = false
     const M = new T.Matrix4().multiplyMatrices(a.root, a.poser.M[bone]),
       p = s.center.clone().applyMatrix4(M),
@@ -1432,8 +1516,9 @@ export class Stage {
     }
     return size
   }
-  shards(p: V3, team: number) {
-    const c: V3 = team ? [0.35, 0.7, 1] : [1, 0.45, 0.15]
+  shards(p: V3, team: number, skin: string) {
+    const q = new T.Color(skinOf(skin).c),
+      c: V3 = team < 0 ? [q.r, q.g, q.b] : team ? [0.35, 0.7, 1] : [1, 0.3, 0.15]
     this.fx.many(60, () => {
       const v = this.fx.rnd(5)
       this.fx.part(

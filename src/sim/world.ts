@@ -4,6 +4,8 @@ import { type V3, Rng, add, sub, mul, mad, dot, len, dist, norm, cross, clamp, d
 import { Collider, newHit, type LevelData } from './collide.ts'
 import { BTN, type Body, type Cmd, HULL, move, newBody } from './move.ts'
 export { R as RULES }
+export type ModeId = keyof typeof R.modes
+export const modeId = (m: unknown): ModeId => (m === 'tdm' ? 'tdm' : 'ffa')
 export type Part = 'head' | 'torso' | 'armL' | 'armR' | 'legL' | 'legR'
 export const PARTS: Part[] = ['head', 'torso', 'armL', 'armR', 'legL', 'legR']
 export type Fire = {
@@ -57,7 +59,9 @@ const RANK = [0, 4, 8, 6, 5, 7, 3, 2, 9]
 export type Player = {
   id: number
   name: string
+  /** 0 is rood, 1 is blauw; telt alleen in een teamspel */
   team: number
+  skin: string
   bot: number
   body: Body
   yaw: number
@@ -108,7 +112,7 @@ export type Ev =
   | { e: 'wave'; p: number; at: V3 }
   | { e: 'warn'; i: number }
   | { e: 'say'; k: string; p: number; n?: number }
-  | { e: 'end'; by: number }
+  | { e: 'end'; by: number; team?: number }
   | { e: 'start' }
 const h = newHit(),
   h2 = newHit(),
@@ -138,25 +142,35 @@ export class World {
   left: number
   first = false
   warned = false
-  mode = R.modes.ffa
+  mode: { name: string; teams: boolean; score: number; minutes: number } = R.modes.ffa
+  modeId: ModeId = 'ffa'
+  /** Punten van rood en blauw */
+  teams: [number, number] = [0, 0]
   ghost = false
   /** Zwaartekracht ten opzichte van gewoon */
   fall = 1
-  constructor(level: LevelData, seed = 1, minutes?: number, score?: number) {
+  constructor(level: LevelData, seed = 1, minutes?: number, score?: number, mode: ModeId = 'ffa') {
     this.col = new Collider(level)
     this.rng = new Rng(seed)
     this.fall = this.col.g / G
-    this.mode = { ...R.modes.ffa, minutes: minutes ?? R.modes.ffa.minutes, score: score ?? R.modes.ffa.score }
+    const m = R.modes[mode]
+    this.modeId = mode
+    this.mode = { ...m, minutes: minutes ?? m.minutes, score: score ?? m.score }
     this.left = this.mode.minutes * 60
     this.items = level.items.map(i => ({ t: i.t, p: [i.p[0], i.p[1], i.p[2]] as V3, wait: firstWait(i.t) }))
   }
-  addPlayer(name: string, team: number, bot = -1): Player {
+  /** Teamgenoten; in een vrij gevecht is iedereen een tegenstander */
+  friends(a: Player, b: Player) {
+    return a !== b && this.mode.teams && a.team === b.team
+  }
+  addPlayer(name: string, team: number, bot = -1, skin = 'apex'): Player {
     let id = 0
     while (this.players.some(p => p.id === id)) id++
     const p: Player = {
       id,
       name,
       team,
+      skin,
       bot,
       body: newBody(),
       yaw: 0,
@@ -205,6 +219,7 @@ export class World {
         if (o !== p && o.alive) {
           let q = Math.hypot(o.body.pos[0] - s[0], o.body.pos[1] - s[1], o.body.pos[2] - s[2])
           if (q < 2) q = -50
+          else if (this.friends(p, o)) continue
           else if (this.col.clear(eyeOf(o), [s[0], s[1] + 1.4, s[2]])) q *= 0.6
           d = Math.min(d, q)
         }
@@ -256,6 +271,7 @@ export class World {
     this.ended = 0
     this.left = this.mode.minutes * 60
     this.first = this.warned = false
+    this.teams = [0, 0]
     this.projs = []
     for (const i of this.items) i.wait = firstWait(i.t)
     for (const p of this.players) {
@@ -269,7 +285,10 @@ export class World {
     if (this.ended > 0) return
     this.ended = 10
     const w = [...this.players].sort((a, b) => b.score - a.score || a.deaths - b.deaths)[0]
-    this.events.push({ e: 'end', by: w ? w.id : -1 })
+    if (this.mode.teams) {
+      const [r, b] = this.teams
+      this.events.push({ e: 'end', by: -1, team: r === b ? -1 : r > b ? 0 : 1 })
+    } else this.events.push({ e: 'end', by: w ? w.id : -1 })
   }
   stepPlayer(p: Player, c: Cmd, dt: number) {
     p.hurtT += dt
@@ -457,7 +476,7 @@ export class World {
     this.events.push({ e: 'wave', p: p.id, at: c })
     if (this.ghost) return
     for (const o of this.players) {
-      if (o === p || !o.alive || o.protect > 0) continue
+      if (o === p || !o.alive || o.protect > 0 || this.friends(p, o)) continue
       const t = centerOf(o),
         l = dist(c, t)
       if (l > f.radius! || !this.col.clear(c, t)) continue
@@ -500,6 +519,7 @@ export class World {
   damage(o: Player, by: Player | null, dmg: number, dir: V3, knock: number, w: number, at: V3, part: Part, gibby = false) {
     if (!o.alive || this.ended > 0 || this.ghost) return
     const self = o === by
+    if (by && this.friends(o, by)) return
     dmg *= self ? R.selfDamage : 1
     if (o.protect > 0 && !self) return
     const b = o.body
@@ -547,9 +567,12 @@ export class World {
     o.streak = 0
     this.events.push({ e: 'kill', p: o.id, by, w, part, dir, gib, parts, at: [...o.body.pos] })
     const k = this.get(by)
-    if (!k || k === o) o.score--
-    else {
+    if (!k || k === o) {
+      o.score--
+      if (this.mode.teams) this.teams[o.team]--
+    } else {
       k.score++
+      if (this.mode.teams) this.teams[k.team]++
       k.streak++
       k.multi = k.multiT > 0 ? k.multi + 1 : 1
       k.multiT = 4
@@ -558,7 +581,7 @@ export class World {
         this.events.push({ e: 'say', k: 'first', p: k.id })
       } else if (k.multi > 1) this.events.push({ e: 'say', k: 'multi', p: k.id, n: k.multi })
       else if (k.streak % 5 === 0) this.events.push({ e: 'say', k: 'streak', p: k.id, n: k.streak })
-      if (k.score >= this.mode.score) this.finish()
+      if ((this.mode.teams ? this.teams[k.team] : k.score) >= this.mode.score) this.finish()
     }
   }
   stepProj(q: Proj, dt: number) {
@@ -678,15 +701,23 @@ export class World {
   stepCrystal(q: Proj, f: Fire) {
     if (q.t > f.life!) return this.explode(q, [0, 1, 0])
     if (q.t < 0.4 || (this.tick + q.id) % 3) return
+    const own = this.get(q.owner)
     for (const o of this.players)
-      if (o.alive && o.id !== q.owner && o.protect <= 0 && dist(centerOf(o), q.pos) < 2.2 && this.col.clear(q.pos, centerOf(o)))
+      if (
+        o.alive &&
+        o.id !== q.owner &&
+        !(own && this.friends(own, o)) &&
+        o.protect <= 0 &&
+        dist(centerOf(o), q.pos) < 2.2 &&
+        this.col.clear(q.pos, centerOf(o))
+      )
         return this.explode(q, [0, 1, 0])
   }
   /** Zwart gat: trekt iedereen naar het midden en klapt daarna dicht */
   stepHole(q: Proj, f: Fire, owner: Player | null, dt: number) {
     if (q.t > f.life!) return this.explode(q, [0, 1, 0])
     for (const o of this.players) {
-      if (!o.alive || o.protect > 0) continue
+      if (!o.alive || o.protect > 0 || (owner && this.friends(owner, o))) continue
       const c = centerOf(o),
         l = dist(c, q.pos)
       if (l > f.radius! || l < 0.3 || !this.col.clear(q.pos, c)) continue

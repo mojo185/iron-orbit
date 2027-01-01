@@ -27,12 +27,12 @@ export type Assets = {
   saturn: T.Texture
   noise: T.Texture
   guns: Model[]
-  pilots: Model[]
+  /** Haalt een personage op; die blijft daarna op het toestel bewaard */
+  skin: (id: string) => Promise<Model>
   /** Haalt een map op; die blijft daarna op het toestel bewaard */
   map: (id: string, crane: boolean) => Promise<MapAssets>
 }
-export const GUNS = ['static', 'shard', 'comet', 'longwave', 'cascade', 'payload', 'tether', 'geode', 'singularity'],
-  PILOTS = ['breaker', 'relay']
+export const GUNS = ['static', 'shard', 'comet', 'longwave', 'cascade', 'payload', 'tether', 'geode', 'singularity']
 const B = import.meta.env.BASE_URL + 'a/'
 export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: number) => void): Promise<Assets> {
   const k = new KTX2Loader().detectSupport(r),
@@ -117,8 +117,7 @@ export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: num
     ktx('tiles_a.ktx2'),
     ktx('tiles_b.ktx2'),
     img('saturn.webp'),
-    ...GUNS.map(n => model(n, false)),
-    ...PILOTS.map(n => model(n, true))
+    ...GUNS.map(n => model(n, false))
   ])) as [T.Texture, T.Texture, ImageBitmap, ...Model[]]
   const st = new T.Texture(sat)
   st.needsUpdate = true
@@ -130,8 +129,8 @@ export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: num
     tB,
     saturn: st,
     noise: noiseTex(),
-    guns: m.slice(0, GUNS.length),
-    pilots: m.slice(GUNS.length),
+    guns: m,
+    skin: id => model('skins/' + id, true),
     map
   }
 }

@@ -258,7 +258,10 @@
     "bigarmor": { "amount": 100, "respawn": 25 }
   },
   "gibOverkill": 40,
-  "modes": { "ffa": { "name": "Iedereen tegen iedereen", "score": 25, "minutes": 10 } },
+  "modes": {
+    "ffa": { "name": "Iedereen tegen iedereen", "teams": false, "score": 25, "minutes": 10 },
+    "tdm": { "name": "Team deathmatch", "teams": true, "score": 50, "minutes": 10 }
+  },
   "bots": [
     { "name": "Rookie", "react": 0.7, "error": 12, "turn": 3.5, "jump": 0.1, "dodge": 0, "lead": 0, "greed": 14, "fire": 0.55 },
     { "name": "Regular", "react": 0.5, "error": 8, "turn": 5, "jump": 0.35, "dodge": 0.35, "lead": 0.4, "greed": 26, "fire": 0.75 },

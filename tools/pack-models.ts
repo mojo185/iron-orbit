@@ -38,7 +38,7 @@ for (const n of process.argv.slice(2)) {
     reorder({ encoder: MeshoptEncoder, target: 'size' })
   )
   d.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE })
-  const o = 'public/a/' + n + '.glb'
+  const o = (process.env.DEST ?? 'public/a/') + n + '.glb'
   await io.write(o, d)
   const p = d.getRoot().listMeshes()[0].listPrimitives()[0]
   console.log(

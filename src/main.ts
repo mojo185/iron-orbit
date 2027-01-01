@@ -13,7 +13,8 @@ import { Collider, type LevelData } from './sim/collide.ts'
 import { type V3, clamp, dirOf, lerp, wrap } from './sim/math.ts'
 import { BTN } from './sim/move.ts'
 import { type Ev, K, type Player, RULES, W, WEAPONS, World, centerOf, eyeOf, rayBody } from './sim/world.ts'
-import { Ui, esc } from './ui/ui.ts'
+import { pickSkins, skinOf } from './skins.ts'
+import { TEAMS, Ui, esc } from './ui/ui.ts'
 
 const DT = 1 / 60
 const $ = (q: string) => document.querySelector(q) as HTMLElement
@@ -183,7 +184,9 @@ class Game {
       bar.style.transform = `scaleX(${f * 0.92})`
     })
     this.A = A
-    this.stage = new Stage(this.r, A, this.col, this.q)
+    const id = skinOf(S.skin).id,
+      relay = A.skin('relay')
+    this.stage = new Stage(this.r, A, this.col, this.q, id, await (id === 'relay' ? relay : A.skin(id)), await relay)
     const M = await A.map(this.map.id, !!this.map.level.crane)
     this.stage.setMap(M, this.map.level, this.map.look, this.col)
     this.stage.gore = S.gore
@@ -256,13 +259,25 @@ class Game {
   // ---------- potje beginnen en stoppen
   attract() {
     const w = new World(this.map.level, 7, 60, 999)
-    for (let i = 0; i < 6; i++) w.addPlayer(RULES.botNames[i], i & 1, 2)
+    // alleen skins die er al zijn, plus een paar nieuwe; zo blijft de eerste download klein
+    const have = [...this.stage.kits.keys()],
+      look = have.length > 3 ? have.sort(() => Math.random() - 0.5).slice(0, 6) : [...have, ...pickSkins(4 - have.length, have)]
+    for (let i = 0; i < 6; i++) w.addPlayer(RULES.botNames[i], i & 1, 2, look[i % look.length])
     w.events = []
     this.demo = { w, bots: new Bots(w, sharedNav(w)) }
     this.prev.clear()
   }
   opts(): Opts {
-    return { name: S.name, team: S.team, level: S.level, bots: S.bots, minutes: S.minutes, score: S.score }
+    return {
+      name: S.name,
+      team: S.team,
+      skin: S.skin,
+      mode: S.mode,
+      level: S.level,
+      bots: S.bots,
+      minutes: S.minutes,
+      score: S.mode === 'tdm' ? S.teamScore : S.score
+    }
   }
   begin(s: Session) {
     this.clearStage()
@@ -279,7 +294,6 @@ class Game {
       this.quit()
       this.ui.show('gone', why)
     }
-    this.stage.setTeam(S.team)
     this.go()
   }
   async host(online: boolean) {
@@ -297,6 +311,10 @@ class Game {
     }
     const code = online ? newCode() : '',
       s = new HostSession(this.map.level, this.opts(), code)
+    // eerst de skins van alle deelnemers klaarzetten; bij een trage verbinding komt de rest tijdens het spel
+    this.ui.busy(true)
+    await Promise.race([this.stage.need(s.w.players.map(p => p.skin)).catch(() => {}), new Promise(r => setTimeout(r, 8000))])
+    this.ui.busy(false)
     this.begin(s)
     s.onJoin = n => {
       this.ui.message(n + ' doet mee')
@@ -313,7 +331,6 @@ class Game {
     this.ui.show('wait', code)
     s.onReady = () => {
       history.replaceState(null, '', '#' + code)
-      this.stage.setTeam(s.w.get(s.me)?.team ?? S.team)
       this.resume()
     }
   }
@@ -393,7 +410,7 @@ class Game {
     }
     if (k === 'gore') this.stage.gore = S.gore
     if (k === 'volume') this.audio.volume()
-    if (k === 'team' && !this.s) this.stage.setTeam(S.team)
+    if (k === 'skin') this.stage.need([S.skin]).catch(() => {})
     if (k === 'quality') {
       this.stage.q = this.q = quality()
       this.stage.maxGibs = this.q > 1 ? 40 : this.q ? 18 : 12
@@ -606,7 +623,7 @@ class Game {
           }
         }
         if (this.demo) break
-        this.ui.feed(k, o, e.w, me)
+        this.ui.feed(w, k, o, e.w, me)
         if (e.by === me && e.p !== me) {
           this.ui.hit(true)
           a.play('kill', 0.8)
@@ -689,10 +706,14 @@ class Game {
       case 'end':
         if (!this.demo) {
           this.ending = true
-          const p = w.get(e.by)
+          const p = w.get(e.by),
+            T = e.team,
+            won = T === undefined ? e.by === me : T === w.get(me)?.team
           a.play('horn', 0.8)
-          a.say(e.by === me ? 'You win' : 'Match over')
-          this.ui.message(e.by === me ? 'Je hebt gewonnen' : (p?.name ?? '') + ' wint')
+          a.say(won ? 'You win' : 'Match over')
+          this.ui.message(
+            T === -1 ? 'Gelijkspel' : T !== undefined ? `Team ${TEAMS[T].name} wint` : won ? 'Je hebt gewonnen' : (p?.name ?? '') + ' wint'
+          )
         }
         break
       case 'start':
@@ -744,7 +765,7 @@ class Game {
       by = 0,
       bp = 0
     for (const o of w.players) {
-      if (o === p || !o.alive) continue
+      if (o === p || !o.alive || w.friends(p, o)) continue
       const t = rayBody(e, d, o.body.pos)
       if (t >= 0 && t < wall) this.onTarget = true
       const c = centerOf(o),
@@ -843,7 +864,8 @@ class Game {
       const o = this.prev.get(p.id)
       L.push({
         id: p.id,
-        team: p.team,
+        team: w.mode.teams ? p.team : -1,
+        skin: p.skin,
         pos: pos(p),
         yaw: o ? o.yaw + wrap(p.yaw - o.yaw) * k : p.yaw,
         pitch: p.pitch,
@@ -855,6 +877,8 @@ class Game {
         protect: p.protect
       })
     }
+    const tm = w.mode.teams && me ? me.team : -1
+    if (me && (st.fp.skin !== me.skin || st.fp.team !== tm)) st.setSelf(me.skin, tm)
     const items = w.items.map(i => i.wait <= 0)
     let eye: V3,
       yaw = this.yaw,

@@ -1,6 +1,10 @@
 export type Settings = {
   name: string
+  /** Voorkeur in een teamspel: 0 rood, 1 blauw */
   team: number
+  skin: string
+  mode: 'ffa' | 'tdm'
+  teamScore: number
   mouse: number
   touch: number
   pad: number
@@ -39,6 +43,9 @@ export const PAD_DEFAULT: Record<PadAct, number> = {
 const D: Settings = {
   name: 'Piloot ' + String(Math.floor(Math.random() * 90) + 10),
   team: 0,
+  skin: 'apex',
+  mode: 'ffa',
+  teamScore: 50,
   mouse: 1,
   touch: 1,
   pad: 1,
