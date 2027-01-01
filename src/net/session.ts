@@ -24,9 +24,14 @@ export interface Session {
 type Row = [number, string, number, number]
 const MAX = 8,
   names = RULES.botNames
-let nav: Nav | null = null
-/** Looproutes zijn voor elk potje gelijk, dus maar één keer uitrekenen */
-export const sharedNav = (w: World) => (nav ??= new Nav(w.col))
+const navs = new Map<string, Nav>()
+/** Looproutes zijn per map altijd gelijk, dus maar één keer uitrekenen */
+export const sharedNav = (w: World) => {
+  const id = w.col.data.id
+  let n = navs.get(id)
+  if (!n) navs.set(id, (n = new Nav(w.col)))
+  return n
+}
 const clean = (s: unknown) =>
   String(s ?? '')
     .replace(/[^\p{L}\p{N} _.\-]/gu, '')
@@ -60,7 +65,7 @@ export class HostSession implements Session {
       this.code = code
       this.online = true
       const L = (this.link = connect(code, () => {}))
-      L.onJoin = id => L.send({ t: 'host', v: VERSION, full: this.humans() >= MAX }, id)
+      L.onJoin = id => L.send({ t: 'host', v: VERSION, full: this.humans() >= MAX, map: this.w.col.data.id }, id)
       L.onLeave = id => {
         const p = this.q.get(id)
         if (p) {
@@ -103,7 +108,8 @@ export class HostSession implements Session {
     this.link?.send({ t: 'r', r: this.rows() })
   }
   msg(m: Record<string, unknown>, id: string) {
-    if (m?.t === 'hey' && !this.q.has(id)) this.link?.send({ t: 'host', v: VERSION, full: this.humans() >= MAX }, id)
+    if (m?.t === 'hey' && !this.q.has(id))
+      this.link?.send({ t: 'host', v: VERSION, full: this.humans() >= MAX, map: this.w.col.data.id }, id)
     if (m?.t !== 'join' || this.q.has(id) || !this.link) return
     if (this.humans() >= MAX || m.v !== VERSION) {
       this.link.send({ t: 'full' }, id)
@@ -198,9 +204,12 @@ export class ClientSession implements Session {
   seq = 1
   closed = false
   t0 = performance.now()
-  constructor(level: LevelData, o: Opts, code: string) {
+  load: (map: string) => Promise<LevelData>
+  /** level is de map die nu in beeld is; de host bepaalt welke het wordt en load haalt die op */
+  constructor(level: LevelData, o: Opts, code: string, load: (map: string) => Promise<LevelData>) {
     this.o = o
     this.code = code
+    this.load = load
     this.w = new World(level, 1)
     const L = (this.link = connect(code, e => this.gone('Verbinden lukt niet: ' + e)))
     L.onMsg = (m, id) => this.msg(m as Record<string, unknown>, id)
@@ -234,7 +243,15 @@ export class ClientSession implements Session {
         return
       }
       this.hostId = id
-      this.link.send({ t: 'join', v: VERSION, name: this.o.name, team: this.o.team }, id)
+      this.load(String(m.map)).then(
+        l => {
+          if (this.closed) return
+          this.w = new World(l, 1)
+          this.t0 = performance.now()
+          this.link.send({ t: 'join', v: VERSION, name: this.o.name, team: this.o.team }, id)
+        },
+        () => this.gone('De map van dit potje kan niet worden geladen. Controleer je verbinding.')
+      )
     }
     if (id !== this.hostId) return
     if (m.t === 'full') this.gone('Dit potje zit vol.')

@@ -1,15 +1,30 @@
 // Botsing met bolle vormen: één sweep-test voor lopen (doos) en schieten (punt)
 import type { V3 } from './math.ts'
+import { RULES_MOVE } from './rules.ts'
+/** Vloeistof die brandt, of een uitbarsting die met de klok meeloopt (eerst waarschuwing, dan gevaar) */
+export type Hazard = { b: number[]; dps: number; t: 'lava' | 'slijm' | 'uitbarsting'; every?: number; warn?: number; dur?: number }
 export type LevelData = {
+  id: string
   name: string
   killY: number
-  solids: { k: 'box' | 'ramp'; b: number[]; m: string; dir?: string; clip?: boolean }[]
-  crane: { box: number[]; x0: number; x1: number; wait: number; move: number }
+  /** Zwaartekracht in m/s2; zonder opgave die van de spelregels */
+  gravity?: number
+  /** Randen waar je eraf valt: bots letten dan op */
+  void?: boolean
+  /** Gebied voor het looproutenet: x0, x1, z0, z1, hoogste punt */
+  nav: number[]
+  /** prism: rechtopstaand blok met een bolle plattegrond p; clip: houdt alleen spelers tegen, geen schoten */
+  solids: { k: 'box' | 'ramp' | 'prism'; b: number[]; p?: number[][]; m: string; dir?: string; clip?: boolean }[]
+  /** Bewegend platform: kraan over x of lift over y */
+  crane?: { box: number[]; axis?: 'x' | 'y'; x0: number; x1: number; wait: number; move: number }
+  hazards?: Hazard[]
+  /** Blaaskoker: tilt spelers in b op met snelheid v; exits zijn plekken waar je eruit kunt stappen */
+  winds?: { b: number[]; v: number; exits: number[][] }[]
   pads: { p: number[]; to: number[]; apex: number }[]
   items: { t: string; p: number[] }[]
   spawns: number[][]
 }
-export type Brush = { lo: V3; hi: V3; planes: number[]; mat: string }
+export type Brush = { lo: V3; hi: V3; planes: number[]; mat: string; clip?: boolean }
 export type Hit = { t: number; n: V3; brush: Brush | null; inside: boolean }
 const CELL = 4,
   EPS = 0.002
@@ -35,16 +50,44 @@ function rampBrush(b: number[], dir: string, mat: string): Brush {
   r.planes.push(n[0], n[1], n[2], n[0] * p[0] + n[1] * p[1] + n[2] * p[2])
   return r
 }
+/** Plattegrond p is bol en loopt met de klok mee of ertegenin; dat zoeken we zelf uit */
+function prismBrush(b: number[], p: number[][], mat: string): Brush {
+  const r = boxBrush(b, mat),
+    n = p.length
+  let area = 0
+  for (let i = 0; i < n; i++) area += p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1]
+  const s = area > 0 ? 1 : -1
+  for (let i = 0; i < n; i++) {
+    const [ax, az] = p[i],
+      [bx, bz] = p[(i + 1) % n],
+      l = Math.hypot(bx - ax, bz - az),
+      nx = ((bz - az) / l) * s,
+      nz = ((ax - bx) / l) * s
+    if (Math.abs(nx) > 0.9999 || Math.abs(nz) > 0.9999) continue
+    r.planes.push(nx, 0, nz, nx * ax + nz * az)
+  }
+  return r
+}
 export class Collider {
   brushes: Brush[]
   grid = new Map<number, Brush[]>()
   crane: Brush
   data: LevelData
   craneX = 0
+  time = 0
+  /** Zwaartekracht van deze map */
+  g: number
+  private ax: number
   craneV = 0
   constructor(d: LevelData) {
     this.data = d
-    this.brushes = d.solids.map(s => (s.k === 'ramp' ? rampBrush(s.b, s.dir!, s.m) : boxBrush(s.b, s.m)))
+    this.g = d.gravity ?? RULES_MOVE.gravity
+    this.ax = d.crane?.axis === 'y' ? 1 : 0
+    this.brushes = d.solids.map(s => {
+      const b = s.k === 'ramp' ? rampBrush(s.b, s.dir!, s.m) : s.k === 'prism' ? prismBrush(s.b, s.p!, s.m) : boxBrush(s.b, s.m)
+      if (s.clip) b.clip = true
+      return b
+    })
     for (const b of this.brushes)
       for (let x = Math.floor(b.lo[0] / CELL); x <= Math.floor(b.hi[0] / CELL); x++)
         for (let z = Math.floor(b.lo[2] / CELL); z <= Math.floor(b.hi[2] / CELL); z++) {
@@ -53,13 +96,15 @@ export class Collider {
           if (!a) this.grid.set(k, (a = []))
           a.push(b)
         }
-    this.crane = boxBrush(d.crane.box, 'yellow')
+    this.crane = boxBrush(d.crane?.box ?? [0, -999, 0, 1, -998, 1], 'yellow')
     this.setTime(0)
   }
   /** De kraan is een functie van de tijd, zodat elke speler hem op dezelfde plek ziet */
   setTime(t: number) {
-    const c = this.data.crane,
-      P = 2 * (c.wait + c.move),
+    this.time = t
+    const c = this.data.crane
+    if (!c) return
+    const P = 2 * (c.wait + c.move),
       u = ((t % P) + P) % P
     const ease = (k: number) => k * k * (3 - 2 * k),
       pos = (q: number) =>
@@ -74,11 +119,22 @@ export class Collider {
     this.craneV = (c.x0 + (c.x1 - c.x0) * pos((u + 1 / 60) % P) - x) * 60
     this.craneX = x
     const b = c.box,
-      br = this.crane
-    br.lo[0] = b[0] + x
-    br.hi[0] = b[3] + x
-    br.planes[3] = b[3] + x
-    br.planes[7] = -(b[0] + x)
+      br = this.crane,
+      a = this.ax
+    br.lo[a] = b[a] + x
+    br.hi[a] = b[a + 3] + x
+    br.planes[a * 8 + 3] = b[a + 3] + x
+    br.planes[a * 8 + 7] = -(b[a] + x)
+  }
+  get craneUp() {
+    return this.ax === 1
+  }
+  /** Stand van een gevaar op tijd t: 0 rust, 1 waarschuwing, 2 gevaarlijk */
+  hazard(z: Hazard, t: number): 0 | 1 | 2 {
+    if (!z.every) return 2
+    const u = ((t % z.every) + z.every) % z.every,
+      a = z.every - z.dur! - z.warn!
+    return u < a ? 0 : u < a + z.warn! ? 1 : 2
   }
   private stamp = 0
   private seen = new Map<Brush, number>()
@@ -115,6 +171,7 @@ export class Collider {
     return out
   }
   clip(b: Brush, a: V3, d: V3, h: V3, out: Hit) {
+    if (b.clip && h[0] < 0.2) return
     for (let i = 0; i < 3; i++)
       if (Math.min(a[i], a[i] + d[i]) - h[i] > b.hi[i] + EPS || Math.max(a[i], a[i] + d[i]) + h[i] < b.lo[i] - EPS) return
     let enter = -1,

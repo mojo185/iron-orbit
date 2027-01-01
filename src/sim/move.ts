@@ -48,9 +48,11 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
   const ev: MoveEv = {},
     v = b.vel
   if (b.onCrane) {
-    const d = col.craneV * dt
-    const h = col.sweep([b.pos[0], b.pos[1] + H[1] + 0.02, b.pos[2]], [d, 0, 0], H, h1)
-    b.pos[0] += d * h.t
+    const d = col.craneV * dt,
+      a = col.craneUp ? 1 : 0
+    // bij een lift omhoog telt de lift zelf niet mee als hindernis
+    const h = col.sweep([b.pos[0], b.pos[1] + H[1] + (a ? 0.05 + Math.max(0, d) : 0.02), b.pos[2]], a ? [0, d, 0] : [d, 0, 0], H, h1)
+    b.pos[a] += a && d > 0 ? d * h.t + 0.004 : d * h.t
   }
   b.dodge = Math.max(0, b.dodge - dt)
   b.coyote = Math.max(0, b.coyote - dt)
@@ -128,7 +130,16 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
         v[2] = (nz / l) * sp
       }
     }
-    v[1] -= M.gravity * dt
+    v[1] -= col.g * dt
+  }
+  for (const w of col.data.winds ?? []) {
+    const q = w.b,
+      p = b.pos
+    if (p[0] < q[0] || p[0] > q[3] || p[1] < q[1] - 0.3 || p[1] > q[4] || p[2] < q[2] || p[2] > q[5]) continue
+    v[1] += (w.v - v[1]) * Math.min(1, dt * 4) + col.g * dt
+    b.ground = false
+    b.coyote = 0
+    if (v[1] < 1.6) v[1] = 1.6
   }
   // enterhaak: richting het punt versnellen, met wat eigen sturing; loslaten houdt de snelheid
   const alt = (c.btn & BTN.alt) !== 0
@@ -145,7 +156,7 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
         const want = (d[i] / l) * K.speed + (i === 0 ? wx : i === 2 ? wz : 0) * 4
         v[i] += clamp(want - v[i], -a, a)
       }
-      v[1] += M.gravity * dt * (b.ground ? 0 : 1)
+      v[1] += col.g * dt * (b.ground ? 0 : 1)
       if (d[1] > 0.5) b.ground = false
     }
   } else {
@@ -198,7 +209,7 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
     for (let i = 0; i < col.data.pads.length; i++) {
       const q = col.data.pads[i]
       if (Math.abs(b.pos[0] - q.p[0]) < 1.15 && Math.abs(b.pos[2] - q.p[2]) < 1.15 && Math.abs(b.pos[1] - q.p[1]) < 0.5) {
-        const l = padLaunch(q, b.pos)
+        const l = padLaunch(q, b.pos, col.g)
         b.vel[0] = l[0]
         b.vel[1] = l[1]
         b.vel[2] = l[2]
@@ -209,9 +220,9 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
     }
   return ev
 }
-export function padLaunch(q: { p: number[]; to: number[]; apex: number }, from: V3): V3 {
-  const vy = Math.sqrt(2 * M.gravity * (q.apex - from[1])),
-    t = vy / M.gravity + Math.sqrt((2 * (q.apex - q.to[1])) / M.gravity)
+export function padLaunch(q: { p: number[]; to: number[]; apex: number }, from: V3, g = M.gravity): V3 {
+  const vy = Math.sqrt(2 * g * (q.apex - from[1])),
+    t = vy / g + Math.sqrt((2 * (q.apex - q.to[1])) / g)
   return [(q.to[0] - from[0]) / t, vy, (q.to[2] - from[2]) / t]
 }
 function accel(v: V3, wx: number, wz: number, want: number, a: number, dt: number) {

@@ -525,6 +525,17 @@ body[data-mode='mouse'] #st-w .wi {
   flex-direction: column;
   scrollbar-width: none;
 }
+#menu.busy {
+  pointer-events: none;
+}
+#menu.busy::after {
+  content: 'Map laden';
+  position: fixed;
+  inset: auto 0 12% 0;
+  text-align: center;
+  font-size: 1.3rem;
+  letter-spacing: 0.08em;
+}
 #menu.dim {
   background: rgba(8, 10, 12, 0.84);
 }

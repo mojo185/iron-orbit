@@ -2,8 +2,8 @@
 export const COMMON = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler2DArray; precision highp samplerCube;
 #define NL 4
-uniform samplerCube tEnv; uniform vec4 uLP[NL]; uniform vec3 uLC[NL]; uniform vec3 uFogA, uFogB; uniform float uExp;
-vec3 fog(vec3 c, vec3 p){ vec3 d=p-cameraPosition; float l=length(d); float f=1.-exp(-l*.0075); float w=pow(max(d.x/l,0.),3.)*smoothstep(-26.,30.,p.x); return mix(c, mix(uFogA,uFogB,w), f); }
+uniform samplerCube tEnv; uniform vec4 uLP[NL]; uniform vec3 uLC[NL]; uniform vec3 uFogA, uFogB; uniform vec4 uFogD; uniform float uExp;
+vec3 fog(vec3 c, vec3 p){ vec3 d=p-cameraPosition; float l=length(d); float f=1.-exp(-l*uFogD.w); float w=pow(max(dot(d/l,uFogD.xyz),0.),3.)*smoothstep(-26.,30.,dot(p,uFogD.xyz)); return mix(c, mix(uFogA,uFogB,w), f); }
 vec3 lamps(vec3 p, vec3 n){ vec3 s=vec3(0.); for(int i=0;i<NL;i++){ vec4 q=uLP[i]; if(q.y<-90.) break; vec3 d=q.xyz-p; float r=dot(d,d)*q.w; if(r<1.){ float a=1.-r; s+=uLC[i]*a*a*(.25+.75*max(dot(n,normalize(d)),0.))/(.12+r*6.); } } return s; }
 float ggx(float nh, float r){ float a=r*r; a*=a; float d=nh*nh*(a-1.)+1.; return a/(3.14*d*d+1e-4); }
 // kapotte lampen: groepen 1 t/m 3 vallen af en toe kort uit
@@ -164,6 +164,17 @@ export const HAZE_FS = /* glsl */ `precision highp float; uniform sampler2D tN; 
 void main(){ float a; if(vC.a>1.){ float r=length(vQ); if(r>1.) discard; vec2 u=vQ*.42+vS*.37; float n=texture(tN,u-vQ*.0+vec2(uT*.018,-uT*.013)).r, m=texture(tN,vQ*.9-vec2(uT*.03,-uT*.021)+vS*.11).r; a=(1.-r*r)*(1.-r)*smoothstep(.30,.72,n*.6+m*.5)*1.15; }
   else { float y=vQ.y*.5+.5; vec2 u=vec2(vQ.x*.30+vS*.37,y*.55-uT*.085); float n=texture(tN,u).r, x=vQ.x+(n-.5)*1.1*y, m=texture(tN,vec2(x*.62-vS*.21,y*1.05-uT*.15)).r; float w=.42+.42*y; a=pow(smoothstep(1.,0.,abs(x)/w),1.5)*smoothstep(0.,.07,y)*pow(1.-y,1.25)*(.22+1.9*smoothstep(.34,.70,n*.45+m*.62))*smoothstep(1.,.75,abs(vQ.x)); }
   a*=vK; o=vec4(vC.rgb*a*.58*uExp,min(.45,a*.32)); }`
+/** Gesmolten metaal of koelvloeistof: twee lagen ruis die langs elkaar schuiven, met donkere korst */
+export const LIQ_VS = /* glsl */ `out vec3 vP; void main(){ vP=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`
+export const LIQ_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp; uniform vec3 uHot,uCold,uFogA; uniform vec4 uFogD; in vec3 vP; out vec4 o; void main(){ vec2 u=vP.xz*.11; vec2 w=texture(tN,u*.7+vec2(uT*.006,-uT*.011)).rg-.5; float a=texture(tN,u+w*.55+vec2(-uT*.009,uT*.021)).r, b=texture(tN,u*2.3-w*.8+vec2(uT*.013,uT*.03)).r; float k=a*.62+b*.45; float v=smoothstep(.40,.64,k), r=smoothstep(.07,.0,abs(k-.50)); vec3 c=mix(uCold*.35,uCold*1.6,v)+uHot*(v*v*1.7+r*.55); float l=distance(cameraPosition,vP); o=vec4(mix(c,uFogA,1.-exp(-l*uFogD.w))*uExp,1.); }`
+/** Uitbarsting: stralen die omhoog spuiten; uK 0 tot 1 is de kracht */
+export const JET_VS = /* glsl */ `in vec3 aP; in vec2 aS; uniform float uK,uT; out vec2 vQ; out float vS; void main(){ vec3 s=normalize(vec3(cameraPosition.z-aP.z,0.,aP.x-cameraPosition.x)+1e-4); float h=aS.x*uK*(.82+.18*sin(uT*9.+aS.y*40.)); float y=position.y; vQ=position.xy; vS=aS.y; vec3 w=aP+s*position.x*(.16+.75*y*y)*(1.+aS.y)+vec3((aS.y-.5)*3.2*y*y,y*h,(fract(aS.y*7.)-.5)*3.2*y*y); gl_Position=uK<.02?vec4(2.,2.,2.,1.):projectionMatrix*viewMatrix*vec4(w,1.); }`
+export const JET_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uT,uExp,uK; uniform vec3 uHot,uCold; in vec2 vQ; in float vS; out vec4 o; void main(){ float n=texture(tN,vec2(vQ.x*.32+vS*3.1,vQ.y*.55-uT*1.5)).r, m=texture(tN,vec2(vQ.x*.9+vS,vQ.y*1.4-uT*2.6)).r; float x=1.-abs(vQ.x), a=x*smoothstep(.34,.62,n*.6+m*.45+(1.-vQ.y)*.16)*pow(1.-vQ.y,.55)*min(1.,uK*1.4); o=vec4((uCold*1.2+uHot*2.2*x*(1.-vQ.y*.6))*a*uExp,0.); }`
+/** Sterren en een oranje maan voor wie in de open ruimte speelt */
+export const STAR_VS = /* glsl */ `in float aS; out float vS; void main(){ vS=aS; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=p.xyww; gl_PointSize=1.+aS*1.6; }`
+export const STAR_FS = /* glsl */ `precision highp float; uniform float uExp; in float vS; out vec4 o; void main(){ o=vec4(vec3(.8,.88,1.)*(.06+vS*vS*.75)*uExp,1.); }`
+export const MOON_VS = /* glsl */ `out vec3 vN,vO; void main(){ vO=position; vN=normalize(position); vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position=p.xyww; }`
+export const MOON_FS = /* glsl */ `precision highp float; uniform sampler2D tN; uniform float uExp; uniform vec3 uSun; in vec3 vN,vO; out vec4 o; void main(){ vec3 n=normalize(vN); vec2 u=n.xz*1.15+n.y*.15; float w=texture(tN,u*.5+.31).r-.5; float a=texture(tN,u*vec2(.9,1.7)+w*.35).r, b=texture(tN,u*4.3+w).r, c=texture(tN,u*vec2(9.,15.)+a).r; float k=a*.55+b*.3+c*.15; vec3 al=mix(vec3(.16,.045,.014),vec3(.74,.33,.12),smoothstep(.25,.75,k)); float l=max(dot(n,uSun),0.); vec3 v=normalize(cameraPosition-(vO)); o=vec4(al*(l*.34+.012)*uExp,1.); }`
 export const SKY_VS = /* glsl */ `out vec2 vQ; void main(){ vQ=uv; vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position=p.xyww; }`
 export const SKY_FS = /* glsl */ `precision highp float; uniform sampler2D t; uniform float uExp; in vec2 vQ; out vec4 o; void main(){ vec3 c=texture(t,vQ).rgb; vec2 e=smoothstep(vec2(0.),vec2(.06),vQ)*smoothstep(vec2(1.),vec2(.94),vQ); float k=smoothstep(.10,.24,max(c.r,c.g)); o=vec4(pow(c,vec3(2.2))*k*.62*e.x*e.y*uExp,1.); }`
 /** Plasmaveld op de vloer: wervelend, met een felle rand */

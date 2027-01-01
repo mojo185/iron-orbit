@@ -10,20 +10,26 @@ export type Rig = {
   toe: Record<string, number[]>
 }
 export type Model = { geo: T.BufferGeometry; a: T.Texture; b: T.Texture; rig?: Rig }
-export type Assets = {
+/** Alles wat per map verschilt */
+export type MapAssets = {
+  id: string
   arena: T.BufferGeometry
-  crane: T.BufferGeometry
-  tA: T.Texture
-  tB: T.Texture
+  crane: T.BufferGeometry | null
   lm: T.Texture
   dir: T.Texture
   env: T.Texture
+  probe: { G: Record<string, number>; d: Float32Array }
+  lamps: { cones: number[][]; sparks: number[][] }
+}
+export type Assets = {
+  tA: T.Texture
+  tB: T.Texture
   saturn: T.Texture
   noise: T.Texture
-  probe: { G: Record<string, number>; d: Float32Array }
   guns: Model[]
   pilots: Model[]
-  bytes: number
+  /** Haalt een map op; die blijft daarna op het toestel bewaard */
+  map: (id: string, crane: boolean) => Promise<MapAssets>
 }
 export const GUNS = ['static', 'shard', 'comet', 'longwave', 'cascade', 'payload', 'tether', 'geode', 'singularity'],
   PILOTS = ['breaker', 'relay']
@@ -32,14 +38,11 @@ export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: num
   const k = new KTX2Loader().detectSupport(r),
     g = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   let done = 0,
-    all = 0,
-    bytes = 0
+    all = 0
   const get = async (u: string) => {
     const q = await fetch(B + u)
     if (!q.ok) throw new Error(u + ' ' + q.status)
-    const b = await q.arrayBuffer()
-    bytes += b.byteLength
-    return b
+    return q.arrayBuffer()
   }
   const track = <X>(p: Promise<X>) => {
     all++
@@ -86,52 +89,50 @@ export async function loadAssets(r: T.WebGLRenderer, aniso: number, onp: (f: num
     const [m, a, b, j] = await Promise.all([glb(n + '.glb'), ktx(n + '_a.ktx2'), ktx(n + '_b.ktx2'), rig ? json(n + '.json') : undefined])
     return { geo: baked(m, j), a, b, rig: j }
   }
-  const [arena, crane, tA, tB, lm, dir, e0, sat, pi, pj, ...m] = (await Promise.all([
-    glb('arena.glb'),
-    glb('crane.glb'),
+  const clamped = { wrapS: T.ClampToEdgeWrapping, wrapT: T.ClampToEdgeWrapping, anisotropy: 1 } as const
+  const map = async (id: string, crane: boolean): Promise<MapAssets> => {
+    const d = id + '/',
+      [arena, cr, lm, dir, e0, pi, pj, lamps] = await Promise.all([
+        glb(d + 'arena.glb'),
+        crane ? glb(d + 'crane.glb') : null,
+        ktx(d + 'lm.ktx2', clamped),
+        ktx(d + 'dir.ktx2', clamped),
+        img(d + 'env.png'),
+        img(d + 'probe.png'),
+        json(d + 'probe.json'),
+        json(d + 'lamps.json')
+      ])
+    return {
+      id,
+      arena: baked(arena),
+      crane: cr && baked(cr),
+      lm,
+      dir,
+      env: envCube(r, e0),
+      probe: { G: pj, d: probes(pi, pj) },
+      lamps
+    }
+  }
+  const [tA, tB, sat, ...m] = (await Promise.all([
     ktx('tiles_a.ktx2'),
     ktx('tiles_b.ktx2'),
-    ktx('lm.ktx2', { wrapS: T.ClampToEdgeWrapping, wrapT: T.ClampToEdgeWrapping, anisotropy: 1 }),
-    ktx('dir.ktx2', { wrapS: T.ClampToEdgeWrapping, wrapT: T.ClampToEdgeWrapping, anisotropy: 1 }),
-    img('env.png'),
     img('saturn.webp'),
-    img('probe.png'),
-    json('probe.json'),
     ...GUNS.map(n => model(n, false)),
     ...PILOTS.map(n => model(n, true))
-  ])) as [
-    T.Mesh,
-    T.Mesh,
-    T.Texture,
-    T.Texture,
-    T.Texture,
-    T.Texture,
-    ImageBitmap,
-    ImageBitmap,
-    ImageBitmap,
-    Record<string, number>,
-    ...Model[]
-  ]
-  k.dispose()
+  ])) as [T.Texture, T.Texture, ImageBitmap, ...Model[]]
   const st = new T.Texture(sat)
   st.needsUpdate = true
   st.flipY = false
   st.generateMipmaps = true
   st.minFilter = T.LinearMipmapLinearFilter
   return {
-    arena: baked(arena),
-    crane: baked(crane),
     tA,
     tB,
-    lm,
-    dir,
-    env: envCube(r, e0),
     saturn: st,
     noise: noiseTex(),
-    probe: { G: pj, d: probes(pi, pj) },
     guns: m.slice(0, GUNS.length),
     pilots: m.slice(GUNS.length),
-    bytes
+    map
   }
 }
 /** Zet samengeperste getallen om en past de schaal van het bestand toe */

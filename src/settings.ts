@@ -16,6 +16,7 @@ export type Settings = {
   autofire: boolean
   assist: boolean
   level: number
+  map: string
   bots: number
   minutes: number
   score: number
@@ -53,6 +54,7 @@ const D: Settings = {
   autofire: false,
   assist: true,
   level: 1,
+  map: 'drydock9',
   bots: 5,
   minutes: 10,
   score: 25,

@@ -1,12 +1,12 @@
 import * as T from 'three'
-import level from '../level/drydock9.json'
 import { Audio } from './audio/audio.ts'
 import { type Frame, Input, padLabel } from './input/input.ts'
 import { newCode } from './net/net.ts'
 import { ClientSession, HostSession, type Opts, type Session, sharedNav } from './net/session.ts'
-import { loadAssets } from './render/assets.ts'
+import { type Assets, loadAssets } from './render/assets.ts'
 import { Pacer } from './render/pace.ts'
 import { type FrameActor, type Quality, Stage } from './render/stage.ts'
+import { type MapDef, mapOf } from './maps.ts'
 import { save, settings as S } from './settings.ts'
 import { Bots } from './sim/bots.ts'
 import { Collider, type LevelData } from './sim/collide.ts'
@@ -15,8 +15,7 @@ import { BTN } from './sim/move.ts'
 import { type Ev, K, type Player, RULES, W, WEAPONS, World, centerOf, eyeOf, rayBody } from './sim/world.ts'
 import { Ui, esc } from './ui/ui.ts'
 
-const LEVEL = level as unknown as LevelData,
-  DT = 1 / 60
+const DT = 1 / 60
 const $ = (q: string) => document.querySelector(q) as HTMLElement
 const canvas = $('#c') as HTMLCanvasElement,
   coarse = matchMedia('(pointer:coarse)').matches
@@ -37,7 +36,11 @@ class Game {
   audio = new Audio()
   input = new Input($('#hud'))
   ui: Ui
-  col = new Collider(LEVEL)
+  map: MapDef = mapOf(S.map)
+  col = new Collider(this.map.level)
+  A!: Assets
+  /** Loopt er al een wissel, dan wint de laatste keuze */
+  private swap = 0
   s: Session | null = null
   demo: { w: World; bots: Bots } | null = null
   prev = new Map<number, Prev>()
@@ -179,7 +182,10 @@ class Game {
     const A = await loadAssets(this.r, this.q > 1 ? 8 : this.q ? 4 : 2, f => {
       bar.style.transform = `scaleX(${f * 0.92})`
     })
-    this.stage = new Stage(this.r, A, this.col, LEVEL, this.q)
+    this.A = A
+    this.stage = new Stage(this.r, A, this.col, this.q)
+    const M = await A.map(this.map.id, !!this.map.level.crane)
+    this.stage.setMap(M, this.map.level, this.map.look, this.col)
     this.stage.gore = S.gore
     this.stage.onSplat = (p, k) => this.audio.play('splat', 0.25 * k, p)
     this.resize()
@@ -214,9 +220,42 @@ class Game {
     st.prewarm()
     st.viewModel(0.016, false, 0, 0, true, 0, 0, 0)
   }
+  /** Haalt een map op en zet hem neer; het menu toont daarna een potje van bots op die map */
+  async setMap(id: string): Promise<LevelData> {
+    const d = mapOf(id),
+      n = ++this.swap
+    if (d !== this.map) {
+      const M = await this.A.map(d.id, !!d.level.crane)
+      if (n !== this.swap) throw new Error('andere map gekozen')
+      this.clearStage()
+      this.prev.clear()
+      this.map = d
+      this.col = new Collider(d.level)
+      this.stage.setMap(M, d.level, d.look, this.col)
+      this.lastHaz = []
+      if (!this.s) this.attract()
+    }
+    return d.level
+  }
+  private lastHaz: number[] = []
+  /** Waarschuwt voor een uitbarsting; die loopt op de klok, dus er gaat niets over de lijn */
+  hazards() {
+    this.map.level.hazards?.forEach((z, i) => {
+      if (!z.every) return
+      const k = this.col.hazard(z, this.col.time),
+        o = this.lastHaz[i] ?? k
+      this.lastHaz[i] = k
+      if (k === o || this.demo) return
+      if (k === 1) {
+        this.ui.message('Uitbarsting in het midden')
+        this.audio.play('warn', 0.7)
+        this.audio.say('Eruption')
+      } else if (k === 2) this.audio.play('boom', 1, [(z.b[0] + z.b[3]) / 2, 1, (z.b[2] + z.b[5]) / 2])
+    })
+  }
   // ---------- potje beginnen en stoppen
   attract() {
-    const w = new World(LEVEL, 7, 60, 999)
+    const w = new World(this.map.level, 7, 60, 999)
     for (let i = 0; i < 6; i++) w.addPlayer(RULES.botNames[i], i & 1, 2)
     w.events = []
     this.demo = { w, bots: new Bots(w, sharedNav(w)) }
@@ -243,9 +282,21 @@ class Game {
     this.stage.setTeam(S.team)
     this.go()
   }
-  host(online: boolean) {
+  async host(online: boolean) {
+    clearTimeout(this.mapT)
+    if (mapOf(S.map) !== this.map) {
+      this.ui.busy(true)
+      try {
+        await this.setMap(S.map)
+      } catch {
+        this.ui.busy(false)
+        this.ui.show('gone', 'De map kan niet worden geladen. Controleer je verbinding.')
+        return
+      }
+      this.ui.busy(false)
+    }
     const code = online ? newCode() : '',
-      s = new HostSession(LEVEL, this.opts(), code)
+      s = new HostSession(this.map.level, this.opts(), code)
     this.begin(s)
     s.onJoin = n => {
       this.ui.message(n + ' doet mee')
@@ -257,7 +308,7 @@ class Game {
     } else this.resume()
   }
   join(code: string) {
-    const s = new ClientSession(LEVEL, this.opts(), code)
+    const s = new ClientSession(this.map.level, this.opts(), code, id => this.setMap(id))
     this.begin(s)
     this.ui.show('wait', code)
     s.onReady = () => {
@@ -334,6 +385,12 @@ class Game {
     $('#hud').hidden = false
   }
   changed(k: string) {
+    if (k === 'map') {
+      clearTimeout(this.mapT)
+      this.mapT = window.setTimeout(() => {
+        if (!this.s) this.setMap(S.map).catch(() => {})
+      }, 400)
+    }
     if (k === 'gore') this.stage.gore = S.gore
     if (k === 'volume') this.audio.volume()
     if (k === 'team' && !this.s) this.stage.setTeam(S.team)
@@ -344,6 +401,7 @@ class Game {
     }
     save()
   }
+  private mapT = 0
   hint() {
     if (!this.s || S.warned) return
     const p = this.input.playstation,
@@ -500,8 +558,8 @@ class Game {
         }
         break
       case 'itemBack':
-        if (LEVEL.items[e.i].t === 'singularity') {
-          const p = LEVEL.items[e.i].p as V3
+        if (this.map.level.items[e.i].t === 'singularity') {
+          const p = this.map.level.items[e.i].p as V3
           if (seen) st.fx.light([p[0], p[1] + 1, p[2]], [7, 4, 1.4], 12, 0.7)
           a.play('hole', 0.9 * quiet, p)
         }
@@ -591,7 +649,7 @@ class Game {
         }
         break
       case 'item': {
-        const it = LEVEL.items[e.i],
+        const it = this.map.level.items[e.i],
           wp = WEAPONS.findIndex(x => x.id === it.t),
           k = wp >= 0 ? 'weapon' : it.t === 'bigarmor' ? 'armor' : it.t
         a.play(k, e.p === me ? 0.8 : 0.5 * quiet, at(e.p))
@@ -767,6 +825,7 @@ class Game {
       me = this.me,
       L: FrameActor[] = []
     this.col.setTime(Math.max(0, w.time - (1 - k) * DT))
+    this.hazards()
     const off = this.s?.offset
     if (off) {
       const q = Math.exp(-dt * 12)

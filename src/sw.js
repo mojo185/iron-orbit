@@ -1,5 +1,7 @@
 // Bewaart het hele spel op het toestel. Elk bestand staat in de opslag onder zijn controlegetal
 const FILES = __FILES__
+// andere maps dan de eerste horen niet bij de eerste download; die komen op de achtergrond of zodra je ze kiest
+const later = f => /^a\/[^/]+\//.test(f) && !f.startsWith('a/drydock9/')
 const CACHE = 'iron-orbit',
   root = new URL('./', self.location).href
 const key = f => root + f + '?v=' + FILES[f]
@@ -8,12 +10,14 @@ self.addEventListener('install', e =>
     (async () => {
       const c = await caches.open(CACHE)
       await Promise.all(
-        Object.keys(FILES).map(async f => {
-          if (await c.match(key(f))) return
-          const r = await fetch(root + f, { cache: 'no-cache' })
-          if (!r.ok) throw new Error(f + ' ' + r.status)
-          await c.put(key(f), r)
-        })
+        Object.keys(FILES)
+          .filter(f => !later(f))
+          .map(async f => {
+            if (await c.match(key(f))) return
+            const r = await fetch(root + f, { cache: 'no-cache' })
+            if (!r.ok) throw new Error(f + ' ' + r.status)
+            await c.put(key(f), r)
+          })
       )
       await self.skipWaiting()
     })()
@@ -35,9 +39,12 @@ self.addEventListener('fetch', e => {
   const f = e.request.mode === 'navigate' ? 'index.html' : u.href.slice(root.length).split(/[?#]/)[0]
   if (!(f in FILES)) return
   e.respondWith(
-    caches
-      .open(CACHE)
-      .then(c => c.match(key(f)))
-      .then(r => r ?? fetch(e.request))
+    caches.open(CACHE).then(async c => {
+      const r = await c.match(key(f))
+      if (r) return r
+      const q = await fetch(root + f, { cache: 'no-cache' })
+      if (q.ok) await c.put(key(f), q.clone())
+      return q
+    })
   )
 })

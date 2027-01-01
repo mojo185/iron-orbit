@@ -1,6 +1,7 @@
 // Alles wat bovenop het beeld ligt: spelscherm, menu's en scorebord
 import './style.css'
 import { RULES, WEAPONS, type Player, type World } from '../sim/world.ts'
+import { MAPS } from '../maps.ts'
 import { type PadAct, PAD_DEFAULT, save, settings as S } from '../settings.ts'
 import { type Input, padLabel } from '../input/input.ts'
 
@@ -246,6 +247,10 @@ export class Ui {
       e.innerHTML = html
     })
   }
+  /** Melding in beeld zolang een map wordt opgehaald */
+  busy(on: boolean) {
+    this.menu.classList.toggle('busy', on)
+  }
   // ---------- menu's
   show(name: string, data = '') {
     this.screen = name
@@ -259,6 +264,25 @@ export class Ui {
     const A = this.act,
       m = () => this.show('main'),
       diff = ['Rookie', 'Regular', 'Veteran', 'Elite', 'Champion']
+    const arena: Row[] =
+      MAPS.length < 2
+        ? []
+        : [
+            {
+              k: 'pick',
+              t: 'Map',
+              o: MAPS.map(m => m.name),
+              i: () =>
+                Math.max(
+                  0,
+                  MAPS.findIndex(m => m.id === S.map)
+                ),
+              s: i => {
+                S.map = MAPS[i].id
+                A.changed('map')
+              }
+            }
+          ]
     const level: Row = {
         k: 'pick',
         t: 'Niveau van de bots',
@@ -332,10 +356,10 @@ export class Ui {
       this.menu.append(f)
     } else if (name === 'bots') {
       this.head('Oefenen met bots', m)
-      this.rows(this.menu, [level, bots(), mins, goal, { k: 'go', t: 'Start', f: A.bots }, { k: 'sm', t: 'Terug', f: m }])
+      this.rows(this.menu, [...arena, level, bots(), mins, goal, { k: 'go', t: 'Start', f: A.bots }, { k: 'sm', t: 'Terug', f: m }])
     } else if (name === 'make') {
       this.head('Potje maken', m)
-      this.rows(this.menu, [{ k: 'go', t: 'Potje openen', f: A.host }, bots(), level, mins, goal, { k: 'sm', t: 'Terug', f: m }])
+      this.rows(this.menu, [{ k: 'go', t: 'Potje openen', f: A.host }, ...arena, bots(), level, mins, goal, { k: 'sm', t: 'Terug', f: m }])
       this.par(
         'Jij bent de host: het potje draait op jouw apparaat en stopt als jij stopt. Met maximaal 8 spelers; bots maken plaats voor mensen.'
       )

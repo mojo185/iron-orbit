@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { K, W, World, emptyCmd, WEAPONS, type Ev } from '../src/sim/world.ts'
 import { Bots, Nav } from '../src/sim/bots.ts'
-import { BTN, move, newBody, padLaunch } from '../src/sim/move.ts'
+import { BTN, fits, move, newBody } from '../src/sim/move.ts'
 import { packSnap, readSnap } from '../src/net/wire.ts'
-import { Collider } from '../src/sim/collide.ts'
+import { Collider, type LevelData } from '../src/sim/collide.ts'
 import { dist, type V3 } from '../src/sim/math.ts'
 const L = JSON.parse(readFileSync(new URL('../level/drydock9.json', import.meta.url), 'utf8'))
 const col = new Collider(L)
@@ -55,18 +55,6 @@ test('hellingen zijn te beklimmen', () => {
   for (let i = 0; i < 100; i++) move(c, cmd({ mz: -1 }), col, 1 / 60)
   assert.ok(c.pos[1] > 9.4, 'top ' + c.pos)
 })
-test('springplaten landen op hun doel', () => {
-  for (const q of L.pads) {
-    const b = at(q.p[0], q.p[1], q.p[2])
-    let n = 0
-    while (n++ < 200) {
-      move(b, cmd(), col, 1 / 60)
-      if (b.ground && n > 20) break
-    }
-    assert.ok(dist(b.pos, q.to as V3) < 2.5, `plaat ${q.p} landt op ${b.pos}`)
-  }
-  void padLaunch
-})
 test('spullen en startplekken staan vrij op de vloer', () => {
   for (const s of [...L.spawns.map((s: number[]) => s.slice(0, 3)), ...L.items.map((i: { p: number[] }) => i.p)]) {
     const b = at(s[0], s[1], s[2])
@@ -94,16 +82,94 @@ test('explosiesprong komt rond 8 m', () => {
   assert.ok(m > 6 && m < 10, 'hoogte ' + m)
   assert.ok(p.health > 40 && p.health < 90, 'leven ' + p.health)
 })
-test('netwerk voor bots verbindt alle spullen', () => {
-  const n = new Nav(col)
-  const s = n.near(L.spawns[0])
-  let bad = []
-  for (const i of L.items) {
-    if (!n.path(s, n.near(i.p)).length) bad.push('heen ' + i.p)
-    if (!n.path(n.near(i.p), s).length) bad.push('terug ' + i.p)
+for (const id of ['drydock9', 'skyhook', 'furnace', 'hollow']) {
+  const M: LevelData = JSON.parse(readFileSync(new URL(`../level/${id}.json`, import.meta.url), 'utf8')),
+    c = new Collider(M),
+    n = new Nav(c)
+  test(id + ': alles is bereikbaar en startpunten zijn vrij', () => {
+    const s = n.near(M.spawns[0].slice(0, 3) as V3),
+      bad: string[] = []
+    assert.ok(M.items.length <= 32)
+    for (const p of [...M.items.map(i => i.p), ...M.spawns.map(s => s.slice(0, 3))] as V3[]) {
+      const q = n.near(p)
+      if (q < 0 || Math.abs(n.n[q][1] - p[1]) > 0.6) bad.push('geen looppunt ' + p)
+      else if (q !== s && (!n.path(s, q).length || !n.path(q, s).length)) bad.push('geen route ' + p)
+    }
+    for (const p of M.spawns) if (!fits([p[0], p[1] + 0.1, p[2]], c)) bad.push('start zit vast ' + p)
+    assert.deepEqual(bad, [])
+    assert.ok(n.n.length > 400)
+  })
+  test(id + ': springplaten landen op hun doel', () => {
+    for (const q of M.pads) {
+      const b = newBody()
+      b.pos = [q.p[0], q.p[1] + 0.05, q.p[2]]
+      for (let i = 0; i < 400 && !(b.ground && i > 30); i++) move(b, cmd(), c, 1 / 60)
+      assert.ok(Math.hypot(b.pos[0] - q.to[0], b.pos[1] - q.to[1], b.pos[2] - q.to[2]) < 2, q.p + ' landt op ' + b.pos)
+    }
+  })
+  test(id + ': bots vechten en vallen er zelden zelf af', () => {
+    const w = new World(M, 5, 5, 999),
+      b = new Bots(w, n)
+    for (let i = 0; i < 5; i++) w.addPlayer('b' + i, i % 2, 2)
+    let k = 0,
+      z = 0
+    for (let i = 0; i < 60 * 120; i++) {
+      b.step(1 / 60)
+      w.step()
+      for (const e of w.events) if (e.e === 'kill') e.by === e.p ? z++ : k++
+      w.events.length = 0
+    }
+    assert.ok(k > 15 && z < k / 3, `${k} uitschakelingen, ${z} eigen schuld`)
+  })
+}
+const map = (id: string) => JSON.parse(readFileSync(new URL(`../level/${id}.json`, import.meta.url), 'utf8')) as LevelData
+test('Skyhook: lage zwaartekracht, lift brengt je naar boven, vallen is uit', () => {
+  const c = new Collider(map('skyhook')),
+    b = newBody()
+  b.pos = [0, 0.05, 0]
+  let t = 0
+  for (; t < 9.2; t += 1 / 60) {
+    c.setTime(t)
+    move(b, cmd(), c, 1 / 60)
   }
-  assert.deepEqual(bad, [])
-  assert.ok(n.n.length > 600)
+  assert.ok(Math.abs(b.pos[1] - 9.5) < 0.1, 'hoogte ' + b.pos)
+  const w = new World(map('skyhook'), 1),
+    p = w.addPlayer('a', 0)
+  p.body.pos = [0, -3, 40]
+  for (let i = 0; i < 120; i++) w.step()
+  assert.ok(!p.alive && p.score === -1)
+})
+test('Furnace Row: lava brandt, uitbarsting waarschuwt 3 s en is dan dodelijk', () => {
+  const w = new World(map('furnace'), 1),
+    a = w.addPlayer('a', 0),
+    b = w.addPlayer('b', 1)
+  const put = () => {
+    a.body.pos = [0, -1.5, 15.5]
+    b.body.pos = [0, 0.05, 1]
+    a.protect = b.protect = 0
+  }
+  put()
+  for (let i = 0; i < 60; i++) w.step()
+  assert.ok(a.health < 60 && b.health === 100, a.health + ' ' + b.health)
+  const z = w.col.data.hazards![1]
+  assert.deepEqual(
+    [30, 36, 40].map(t => w.col.hazard(z, t)),
+    [0, 1, 2]
+  )
+  w.time = 38.5
+  for (let i = 0; i < 40; i++) w.step()
+  assert.ok(!b.alive)
+})
+test('Hollow Core: de blaaskoker tilt je naar de bovenste ring', () => {
+  const c = new Collider(map('hollow')),
+    b = newBody()
+  b.pos = [0, 0.05, 0]
+  let top = 0
+  for (let i = 0; i < 150; i++) {
+    move(b, cmd(), c, 1 / 60)
+    top = Math.max(top, b.pos[1])
+  }
+  assert.ok(top > 11, 'hoogte ' + top)
 })
 const duel = (wep: number, d = 8) => {
   const w = new World(L, 4)

@@ -140,9 +140,12 @@ export class World {
   warned = false
   mode = R.modes.ffa
   ghost = false
+  /** Zwaartekracht ten opzichte van gewoon */
+  fall = 1
   constructor(level: LevelData, seed = 1, minutes?: number, score?: number) {
     this.col = new Collider(level)
     this.rng = new Rng(seed)
+    this.fall = this.col.g / G
     this.mode = { ...R.modes.ffa, minutes: minutes ?? R.modes.ffa.minutes, score: score ?? R.modes.ffa.score }
     this.left = this.mode.minutes * 60
     this.items = level.items.map(i => ({ t: i.t, p: [i.p[0], i.p[1], i.p[2]] as V3, wait: firstWait(i.t) }))
@@ -294,6 +297,7 @@ export class World {
       this.kill(p, p.hurtT < 4 && p.lastBy >= 0 ? p.lastBy : p.id, -1, 'torso', [0, -1, 0], false, [])
       return
     }
+    if (this.col.data.hazards && this.tick % 12 === p.id % 12 && this.burn(p)) return
     if (c.wep !== p.wep && p.has[c.wep] && p.charge <= 0 && p.cool < 0.55) {
       p.last = p.wep
       p.wep = c.wep
@@ -329,6 +333,28 @@ export class World {
     p.altHeld = alt
     this.pickup(p)
   }
+  /** Gesmolten metaal, koelvloeistof en uitbarstingen: vijf keer per seconde schade */
+  burn(p: Player): boolean {
+    if (this.ended > 0 || p.protect > 0) return false
+    const b = p.body.pos
+    for (const z of this.col.data.hazards!) {
+      const q = z.b
+      if (b[0] < q[0] || b[0] > q[3] || b[1] > q[4] || b[1] + 1.7 < q[1] || b[2] < q[2] || b[2] > q[5]) continue
+      if (this.col.hazard(z, this.time) < 2) continue
+      // wie erin geduwd is, telt voor de duwer; daarom blijft de laatste treffer staan
+      const by = p.hurtT < 4 && p.lastBy >= 0 ? p.lastBy : p.id,
+        dmg = z.dps / 5,
+        ab = Math.min(p.armor, dmg * R.player.armorAbsorb)
+      p.armor -= ab
+      p.health -= dmg - ab
+      this.events.push({ e: 'hurt', p: p.id, by: -1, dmg: Math.round(dmg), at: [b[0], b[1] + 0.3, b[2]], dir: [0, 1, 0], part: 'legL' })
+      if (p.health <= 0) {
+        this.kill(p, by, -2, 'legL', [0, 1, 0], z.t === 'uitbarsting', [])
+        return true
+      }
+    }
+    return false
+  }
   best(p: Player) {
     for (const i of WEAPONS.map((_, i) => i).sort((a, b) => (RANK[b] % 9) - (RANK[a] % 9)))
       if (p.has[i] && p.ammo[i] !== 0) {
@@ -363,7 +389,7 @@ export class World {
         alt,
         wep: wi
       }
-      if (FALL[q.kind]) q.vel[1] += 2.2
+      if (FALL[q.kind]) q.vel[1] += 2.2 * this.fall
       this.launch(q)
       if (f.max && !this.ghost) {
         const own = this.projs.filter(x => x.owner === p.id && x.kind === q.kind)
@@ -562,7 +588,7 @@ export class World {
       return
     }
     if (!len(q.vel)) return
-    q.vel[1] -= FALL[q.kind] * dt
+    q.vel[1] -= FALL[q.kind] * this.fall * dt
     const sp = len(q.vel)
     const d = mul(q.vel, 1 / sp)
     let go = sp * dt

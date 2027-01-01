@@ -1,14 +1,14 @@
 // Het toneel: arena, personages, wapen in beeld, losse delen en nabewerking
-import LAMPS from './lamps.json' with { type: 'json' }
 import * as T from 'three'
-import type { Assets } from './assets.ts'
+import type { Assets, MapAssets } from './assets.ts'
 import { Fx, type U, WCOL } from './fx.ts'
 import { GpuTimer } from './pace.ts'
 import { type PilotKit, type PoseIn, Poser, PIECES, limbBones, makeKit } from './pilot.ts'
 import * as S from './shaders.ts'
-import type { Collider, LevelData } from '../sim/collide.ts'
+import type { Collider, Hazard, LevelData } from '../sim/collide.ts'
 import { FALL, K, type Part, W, WEAPONS } from '../sim/world.ts'
 import type { V3 } from '../sim/math.ts'
+import type { Look } from '../maps.ts'
 export type Quality = 0 | 1 | 2
 export type Gore = 'vol' | 'beperkt' | 'uit'
 type Mat = T.ShaderMaterial
@@ -97,8 +97,17 @@ export class Stage {
   actors = new Map<number, Actor>()
   kits: PilotKit[]
   gibs: Gib[] = []
-  crane: T.Mesh
-  craneAmb: T.Vector3[]
+  crane!: T.Mesh
+  craneAmb = amb6()
+  /** De gekozen map: model, licht en uitstraling */
+  M!: MapAssets
+  look!: Look
+  level!: LevelData
+  private world = new T.Group()
+  private wu: U
+  private craneMat: Mat
+  /** Uitbarstingen die met de klok meelopen */
+  private jets: { z: Hazard; u: { value: number }; c: V3 }[] = []
   items: T.Object3D[] = []
   itemMats: Mat[] = []
   projs = new Map<number, { o: T.Object3D; kind: number; p: V3; v: V3; t: number; hover: boolean; next: number }>()
@@ -143,7 +152,7 @@ export class Stage {
   zoom = 0
   glowGeo = new T.SphereGeometry(1, 12, 8)
   blobT = 0
-  constructor(r: T.WebGLRenderer, A: Assets, col: Collider, level: LevelData, q: Quality) {
+  constructor(r: T.WebGLRenderer, A: Assets, col: Collider, q: Quality) {
     this.r = r
     this.A = A
     this.q = q
@@ -154,55 +163,29 @@ export class Stage {
     this.timer = new GpuTimer(r.getContext() as WebGL2RenderingContext)
     this.small = smallHdr(r)
     this.uni = {
-      tEnv: { value: A.env },
+      tEnv: { value: null },
       uLP: { value: this.LP },
       uLC: { value: this.LC },
-      uFogA: { value: new V(0.006, 0.0085, 0.013) },
-      uFogB: { value: new V(0.075, 0.064, 0.054) },
+      uFogA: { value: new V() },
+      uFogB: { value: new V() },
+      uFogD: { value: new T.Vector4() },
       uExp: { value: 2 },
       uT: { value: 0 }
     }
-    // ---- arena: één materiaal, in stukken geknipt zodat onzichtbare delen niet worden getekend
-    const wu = {
-        ...this.uni,
-        tA: { value: A.tA },
-        tB: { value: A.tB },
-        tL: { value: A.lm },
-        tD: { value: A.dir },
-        tN: { value: A.noise },
-        uCap: { value: this.caps },
-        uAmb: { value: [] as T.Vector3[] }
-      },
-      wm = this.mat(S.WORLD_VS, S.WORLD_FS, wu)
-    this.partMat = [wm, this.mat(S.WORLD_VS, S.WORLD_FS, wu, { LEEG: '' })]
-    for (const g of chunks(A.arena, 15)) {
-      const m = new T.Mesh(g, wm)
-      m.matrixAutoUpdate = false
-      this.scene.add(m)
-      this.parts.push(m)
-    }
-    this.craneAmb = amb6()
-    this.crane = new T.Mesh(A.crane, this.mat(S.WORLD_VS, S.WORLD_FS, { ...wu, uAmb: { value: this.craneAmb } }, { DYN: '' }))
-    this.crane.frustumCulled = false
-    this.scene.add(this.crane)
-    const sky = new T.Mesh(
-      new T.PlaneGeometry(520, 340).translate(0, 0, 0),
-      new T.ShaderMaterial({
-        glslVersion: T.GLSL3,
-        uniforms: { t: { value: A.saturn }, uExp: this.uni.uExp },
-        vertexShader: S.SKY_VS,
-        fragmentShader: S.SKY_FS,
-        depthWrite: false,
-        side: T.DoubleSide
-      })
-    )
-    const uv = sky.geometry.attributes.uv
-    for (let i = 0; i < 4; i++) uv.setY(i, 1 - uv.getY(i))
-    sky.position.set(420, 52, -30)
-    sky.rotation.y = -Math.PI / 2
-    sky.renderOrder = 0
-    sky.frustumCulled = false
-    this.scene.add(sky)
+    // ---- arena: één materiaal; model en lichtkaart komen per map in setMap
+    const wu = (this.wu = {
+      ...this.uni,
+      tA: { value: A.tA },
+      tB: { value: A.tB },
+      tL: { value: null },
+      tD: { value: null },
+      tN: { value: A.noise },
+      uCap: { value: this.caps },
+      uAmb: { value: [] as T.Vector3[] }
+    })
+    this.partMat = [this.mat(S.WORLD_VS, S.WORLD_FS, wu), this.mat(S.WORLD_VS, S.WORLD_FS, wu, { LEEG: '' })]
+    this.craneMat = this.mat(S.WORLD_VS, S.WORLD_FS, { ...wu, uAmb: { value: this.craneAmb } }, { DYN: '' })
+    this.scene.add(this.world)
     this.fx = new Fx(this.scene, this.uni, A.noise, q)
     const la = amb6()
     this.fx.lum = p => {
@@ -211,43 +194,10 @@ export class Stage {
         0.62 * Math.min(1.6, 0.06 + (la[2].x * 0.3 + la[2].y * 0.6 + la[2].z * 0.1) * 0.8 + (la[0].y + la[1].y + la[4].y + la[5].y) * 0.05)
       )
     }
-    this.shafts()
-    this.lamps()
-    this.hazes(level)
     this.kits = A.pilots.map(makeKit)
     // ruime bol om elke houding en val, zodat wie buiten beeld staat niet wordt getekend
     for (const k of this.kits) k.model.geo.boundingSphere = new T.Sphere(new V(0, 1, 0), 2.1)
     this.flesh = fleshKit()
-    // ---- spullen
-    const mint = [0.05, 0.55, 0.2],
-      white = [0.5, 0.62, 0.8]
-    for (const it of level.items) {
-      const g = new T.Group(),
-        wi = WEAPONS.findIndex(w => w.id === it.t)
-      g.position.set(it.p[0], it.p[1] + (wi > 0 ? 0.85 : 0.62), it.p[2])
-      if (wi > 0) {
-        const m = this.modelMat(A.guns[wi].a, A.guns[wi].b)
-        m.uniforms.uLift.value = 0.22
-        const o = new T.Mesh(A.guns[wi].geo, m)
-        const b = A.guns[wi].geo.boundingBox!
-        o.position.set(-(b.min.x + b.max.x) / 2, 0, 0)
-        o.scale.setScalar(1)
-        g.add(o)
-        this.itemMats.push(m)
-      } else {
-        const m = this.kitMat(it.t.includes('armor') ? white : mint)
-        for (const geo of kitGeo(it.t)) g.add(new T.Mesh(geo.g, geo.glow ? m : this.steel()))
-        this.itemMats.push(m)
-      }
-      const am = amb6()
-      this.ambient(it.p[0], it.p[1] + 1, it.p[2], am)
-      g.traverse(o => {
-        const m = (o as T.Mesh).material as Mat
-        if (m?.uniforms?.uAmb) m.uniforms.uAmb.value = am
-      })
-      this.scene.add(g)
-      this.items.push(g)
-    }
     // ---- eigen wapen en armen
     const fpm = this.modelMat(A.pilots[0].a, A.pilots[0].b, true, true),
       fgm = this.modelMat(A.guns[0].a, A.guns[0].b, false, true),
@@ -315,6 +265,221 @@ export class Stage {
         uZoom: { value: 0 },
         uFlash: { value: new V() }
       })
+    }
+  }
+  /** Wisselt de arena: oude vormen en lichtkaarten weg, nieuwe erin */
+  setMap(M: MapAssets, level: LevelData, look: Look, col: Collider) {
+    const old = this.M as MapAssets | undefined,
+      A = this.A,
+      keep = new Set<T.BufferGeometry>(A.guns.map(g => g.geo))
+    this.world.traverse(o => {
+      const m = o as T.Mesh
+      if (m.geometry && !keep.has(m.geometry)) m.geometry.dispose()
+      const t = m.material as Mat | undefined
+      if (t?.dispose && !this.partMat.includes(t) && t !== this.craneMat && t !== this.st) t.dispose()
+    })
+    this.world.clear()
+    this.parts = []
+    this.items = []
+    this.itemMats = []
+    this.jets = []
+    this.hazeK.fill(0)
+    if (old) for (const t of [old.lm, old.dir, old.env]) t.dispose()
+    this.M = M
+    this.look = look
+    this.level = level
+    this.col = col
+    this.uni.tEnv.value = M.env
+    ;(this.uni.uFogA.value as T.Vector3).set(...look.fogA)
+    ;(this.uni.uFogB.value as T.Vector3).set(...look.fogB)
+    ;(this.uni.uFogD.value as T.Vector4).set(...look.fogD)
+    this.wu.tL.value = M.lm
+    this.wu.tD.value = M.dir
+    this.r.initTexture(M.lm)
+    this.r.initTexture(M.dir)
+    // in stukken geknipt zodat onzichtbare delen niet worden getekend
+    for (const g of chunks(M.arena, 15)) {
+      const m = new T.Mesh(g, this.partMat[0])
+      m.matrixAutoUpdate = false
+      this.world.add(m)
+      this.parts.push(m)
+    }
+    this.crane = new T.Mesh(M.crane ?? new T.BufferGeometry(), this.craneMat)
+    this.crane.frustumCulled = false
+    this.crane.visible = !!M.crane
+    this.world.add(this.crane)
+    if (look.sky === 'dok') this.shafts()
+    if (look.sky !== 'dicht') this.sky(look.sky === 'ruimte')
+    this.lamps()
+    this.hazes(level)
+    this.liquids(level, look)
+    // ---- spullen
+    const mint = [0.05, 0.55, 0.2],
+      white = [0.5, 0.62, 0.8]
+    for (const it of level.items) {
+      const g = new T.Group(),
+        wi = WEAPONS.findIndex(w => w.id === it.t)
+      g.position.set(it.p[0], it.p[1] + (wi > 0 ? 0.85 : 0.62), it.p[2])
+      if (wi > 0) {
+        const m = this.modelMat(A.guns[wi].a, A.guns[wi].b)
+        m.uniforms.uLift.value = 0.22
+        const o = new T.Mesh(A.guns[wi].geo, m)
+        const b = A.guns[wi].geo.boundingBox!
+        o.position.set(-(b.min.x + b.max.x) / 2, 0, 0)
+        o.scale.setScalar(1)
+        g.add(o)
+        this.itemMats.push(m)
+      } else {
+        const m = this.kitMat(it.t.includes('armor') ? white : mint)
+        for (const geo of kitGeo(it.t)) g.add(new T.Mesh(geo.g, geo.glow ? m : this.steel()))
+        this.itemMats.push(m)
+      }
+      const am = amb6()
+      this.ambient(it.p[0], it.p[1] + 1, it.p[2], am)
+      g.traverse(o => {
+        const m = (o as T.Mesh).material as Mat
+        if (m?.uniforms?.uAmb) m.uniforms.uAmb.value = am
+      })
+      this.world.add(g)
+      this.items.push(g)
+    }
+  }
+  private sky(open: boolean) {
+    const A = this.A,
+      sky = new T.Mesh(
+        new T.PlaneGeometry(520, 340),
+        new T.ShaderMaterial({
+          glslVersion: T.GLSL3,
+          uniforms: { t: { value: A.saturn }, uExp: this.uni.uExp },
+          vertexShader: S.SKY_VS,
+          fragmentShader: S.SKY_FS,
+          depthWrite: false,
+          side: T.DoubleSide,
+          transparent: open,
+          blending: open ? T.AdditiveBlending : T.NormalBlending
+        })
+      )
+    const uv = sky.geometry.attributes.uv
+    for (let i = 0; i < 4; i++) uv.setY(i, 1 - uv.getY(i))
+    if (open) {
+      sky.position.set(-330, 130, -260)
+      sky.lookAt(0, 0, 0)
+    } else {
+      sky.position.set(420, 52, -30)
+      sky.rotation.y = -Math.PI / 2
+    }
+    sky.renderOrder = 0
+    sky.frustumCulled = false
+    this.world.add(sky)
+    if (!open) return
+    // sterren rondom en Titan eronder
+    const P: number[] = [],
+      B: number[] = []
+    let s = 7
+    const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
+    for (let i = 0; i < 1100; i++) {
+      const y = rnd() * 1.5 - 0.5,
+        a = rnd() * 6.2832,
+        k = Math.sqrt(Math.max(0, 1 - y * y))
+      P.push(Math.cos(a) * k * 400, y * 400, Math.sin(a) * k * 400)
+      B.push(Math.pow(rnd(), 3))
+    }
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(P, 3))
+    g.setAttribute('aS', new T.Float32BufferAttribute(B, 1))
+    const far = (vs: string, fs: string, u: U) =>
+        new T.ShaderMaterial({
+          glslVersion: T.GLSL3,
+          uniforms: { uExp: this.uni.uExp, ...u } as Record<string, T.IUniform>,
+          vertexShader: vs,
+          fragmentShader: fs,
+          depthWrite: false
+        }),
+      stars = new T.Points(g, far(S.STAR_VS, S.STAR_FS, {}))
+    stars.renderOrder = -0.5
+    stars.frustumCulled = false
+    const moon = new T.Mesh(
+      new T.SphereGeometry(1, 64, 40),
+      far(S.MOON_VS, S.MOON_FS, { tN: { value: A.noise }, uSun: { value: new V(0.52, 0.72, 0.46).normalize() } })
+    )
+    moon.scale.setScalar(300)
+    moon.position.set(70, -365, 60)
+    moon.renderOrder = 0.5
+    moon.frustumCulled = false
+    this.world.add(stars, moon)
+  }
+  /** Lavagoot of koelbad, en de stralen van een uitbarsting */
+  private liquids(level: LevelData, look: Look) {
+    const hot = { value: new V(...(look.hot ?? [1, 1, 1])) },
+      cold = { value: new V(...(look.cold ?? [1, 1, 1])) },
+      P: number[] = [],
+      I: number[] = []
+    for (const z of level.hazards ?? []) {
+      const [x0, y0, z0, x1, y1, z1] = z.b
+      if (z.t !== 'uitbarsting') {
+        const n = P.length / 3,
+          y = y1 - 0.12
+        P.push(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0)
+        I.push(n, n + 1, n + 2, n, n + 2, n + 3)
+        continue
+      }
+      const g = new T.BufferGeometry(),
+        p: number[] = [],
+        a: number[] = [],
+        s: number[] = [],
+        ix: number[] = []
+      for (let i = 0; i < 16; i++) {
+        const r = (i * 0.618) % 1,
+          x = x0 + 0.5 + (x1 - x0 - 1) * ((i * 0.387) % 1),
+          c = z0 + 0.8 + (z1 - z0 - 1.6) * r
+        for (let j = 0; j <= 4; j++)
+          for (const q of [-1, 1]) {
+            p.push(q, j / 4, 0)
+            a.push(x, Math.max(y0, -1.3), c)
+            s.push(7 + ((i * 0.71) % 1) * 6.5, (i * 0.449) % 1)
+          }
+        for (let j = 0; j < 4; j++) {
+          const o = i * 10 + j * 2
+          ix.push(o, o + 1, o + 3, o, o + 3, o + 2)
+        }
+      }
+      g.setAttribute('position', new T.Float32BufferAttribute(p, 3))
+      g.setAttribute('aP', new T.Float32BufferAttribute(a, 3))
+      g.setAttribute('aS', new T.Float32BufferAttribute(s, 2))
+      g.setIndex(ix)
+      const u = { value: 0 },
+        m = new T.Mesh(g, this.airMat(S.JET_VS, S.JET_FS, { uK: u, uHot: hot, uCold: cold }, {}))
+      m.renderOrder = 4
+      m.frustumCulled = false
+      this.world.add(m)
+      this.jets.push({ z, u, c: [(x0 + x1) / 2, 3, (z0 + z1) / 2] })
+    }
+    if (!I.length) return
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(P, 3))
+    g.setIndex(I)
+    this.world.add(new T.Mesh(g, this.mat(S.LIQ_VS, S.LIQ_FS, { ...this.uni, tN: { value: this.A.noise }, uHot: hot, uCold: cold })))
+  }
+  private stepJets(dt: number, eye: V3) {
+    for (const j of this.jets) {
+      const k = this.col.hazard(j.z, this.col.time),
+        want = k === 2 ? 1 : k === 1 ? 0.1 + 0.06 * Math.sin(this.time * 17) : 0
+      j.u.value += (want - j.u.value) * Math.min(1, dt * (k === 2 ? 9 : 5))
+      if (j.u.value < 0.03) continue
+      const d = Math.hypot(j.c[0] - eye[0], j.c[2] - eye[2])
+      if (Math.random() < dt * 14) {
+        const s = k === 2 ? 1 : 0.35
+        this.fx.light([j.c[0], k === 2 ? 3.5 : 0.4, j.c[2] + (Math.random() - 0.5) * 5], [9 * s, 3.6 * s, 0.7 * s], k === 2 ? 17 : 8, 0.16)
+      }
+      if (k === 2 && Math.random() < dt * [16, 30, 50][this.q])
+        this.fx.sparks(
+          [j.c[0] + (Math.random() - 0.5) * 4, 1 + Math.random() * 5, j.c[2] + (Math.random() - 0.5) * 7],
+          [0, 1, 0],
+          [1, 0.5, 0.15],
+          5,
+          9
+        )
+      if (k === 2 && d < 16) this.shake = Math.max(this.shake, 0.55 * (1 - d / 16))
     }
   }
   mat(vs: string, fs: string, u: U, defines: Record<string, string> = {}): Mat {
@@ -424,7 +589,7 @@ export class Stage {
     )
     m.renderOrder = 2
     m.frustumCulled = false
-    this.scene.add(m)
+    this.world.add(m)
   }
   private airMat(vs: string, fs: string, more: U, o: Partial<T.ShaderMaterialParameters>) {
     return new T.ShaderMaterial({
@@ -449,7 +614,7 @@ export class Stage {
       H: number[] = [],
       I: number[] = [],
       n = 14
-    for (const q of LAMPS.cones) {
+    for (const q of this.M.lamps.cones) {
       const v = (i: number) => new V(q[i], q[i + 1], q[i + 2]),
         [a, u, w, b, u2, w2] = [0, 3, 6, 9, 12, 15].map(v),
         o = P.length / 3,
@@ -484,7 +649,7 @@ export class Stage {
     const m = new T.Mesh(g, this.airMat(S.CONE_VS, S.CONE_FS.replace('FLICK', S.FLICK), {}, { side: T.BackSide }))
     m.renderOrder = 2
     m.frustumCulled = false
-    this.scene.add(m)
+    this.world.add(m)
   }
   /** Stukken van de arena; elk beeld van dichtbij naar ver getekend, zodat bedekte punten niet worden berekend */
   parts: T.Mesh[] = []
@@ -523,11 +688,11 @@ export class Stage {
     const m = new T.Mesh(g, this.airMat(S.HAZE_VS, S.HAZE_FS, { uK: { value: this.hazeK } }, { blendDst: T.OneMinusSrcAlphaFactor }))
     m.renderOrder = 3
     m.frustumCulled = false
-    this.scene.add(m)
+    this.world.add(m)
   }
   /** Licht op een plek in de lucht: acht peilpunten gemengd */
   ambient(x: number, y: number, z: number, out: T.Vector3[]) {
-    const { G, d } = this.A.probe,
+    const { G, d } = this.M.probe,
       c = (v: number, n: number) => Math.max(0, Math.min(n - 1.001, v)),
       fx = c((x - G.x0) / G.dx, G.nx),
       fy = c((y - G.y0) / G.dy, G.ny),
@@ -602,8 +767,7 @@ export class Stage {
         o.frustumCulled = false
         g.add(o)
       }
-    for (const t of [A.tA, A.tB, A.lm, A.dir, A.saturn, A.noise, ...[...A.guns, ...A.pilots].flatMap(m => [m.a, m.b])])
-      this.r.initTexture(t)
+    for (const t of [A.tA, A.tB, A.saturn, A.noise, ...[...A.guns, ...A.pilots].flatMap(m => [m.a, m.b])]) this.r.initTexture(t)
     const mats: Mat[] = []
     for (let i = 0; i < this.maxGibs * 2 + 12; i++) mats.push(this.fleshMat())
     const next = () => mats[g.children.length % mats.length]
@@ -703,8 +867,13 @@ export class Stage {
   update(dt: number, list: FrameActor[], me: number, eye: V3, yaw: number, pitch: number, roll: number, itemUp: boolean[], fov: number) {
     this.time += dt
     this.uni.uT.value = this.time % 1000
-    this.crane.position.x = this.col.craneX
-    this.ambient(this.col.craneX, 9.5, 0, this.craneAmb)
+    const cr = this.level.crane
+    if (cr) {
+      const b = cr.box,
+        up = cr.axis === 'y'
+      this.crane.position.set(up ? 0 : this.col.craneX, up ? this.col.craneX : 0, 0)
+      this.ambient((b[0] + b[3]) / 2 + this.crane.position.x, b[4] + this.crane.position.y, (b[2] + b[5]) / 2, this.craneAmb)
+    }
     const c = this.cam
     this.shake = Math.max(0, this.shake - dt * 2.6)
     const sh = this.shake * this.shake * 0.05
@@ -747,20 +916,21 @@ export class Stage {
       this.fx.beam(m, p, Math.max(dt * 1.6, 0.02), [0.55, 0.4, 0.95], 0.016)
       if (Math.random() < dt * 20) this.fx.sparks(p, [0, 0.3, 0], [0.6, 0.35, 1], 2, 3)
     }
-    if (Math.random() < dt * 5) {
+    this.stepJets(dt, eye)
+    if (this.look.sky === 'dok' && Math.random() < dt * 5) {
       const x = 10 + Math.random() * 18,
         z = -10 + Math.random() * 20
       this.fx.part([x, 3 + Math.random() * 9, z], [-0.2, -0.05, 0.1], 7, [1, 0.8, 0.6], 0.35, 0.012, 0.012, 0, 0)
     }
     // gloeiende vonken die door de hal drijven
-    if (Math.random() < dt * [5, 9, 16][this.q]) {
+    if (Math.random() < dt * [5, 9, 16][this.q] * this.look.embers) {
       const a = Math.random() * 6.283,
         r = 2 + Math.random() * 11
       this.fx.part(
         [eye[0] + Math.cos(a) * r, Math.max(0.3, eye[1] - 1.5 + Math.random() * 5), eye[2] + Math.sin(a) * r],
         [0.7 + Math.random() * 0.9, 0.25 - Math.random() * 0.9, (Math.random() - 0.5) * 1.6],
         1.6 + Math.random() * 1.8,
-        [1, 0.42, 0.1],
+        this.look.ember,
         3.2,
         0.011,
         0.008,
@@ -769,8 +939,8 @@ export class Stage {
       )
     }
     // vonken uit gescheurde kabels, met een korte flits als je dichtbij bent
-    if (Math.random() < dt * 0.9) {
-      const p = LAMPS.sparks[(Math.random() * LAMPS.sparks.length) | 0] as V3
+    if (this.M.lamps.sparks.length && Math.random() < dt * 0.9) {
+      const p = this.M.lamps.sparks[(Math.random() * this.M.lamps.sparks.length) | 0] as V3
       this.fx.sparks(p, [0, -0.3, 0], [1, 0.6, 0.25], 18, 4)
       if (Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]) < 14) this.fx.light([p[0], p[1] - 0.2, p[2]], [1.1, 0.75, 0.4], 4.5, 0.18)
     }
@@ -1418,7 +1588,7 @@ export class Stage {
         continue
       }
       const p = q.p
-      if (!q.hover) q.v[1] -= FALL[q.kind] * dt
+      if (!q.hover) q.v[1] -= ((FALL[q.kind] * this.col.g) / 22) * dt
       p[0] += q.v[0] * dt
       p[1] += q.v[1] * dt
       p[2] += q.v[2] * dt
