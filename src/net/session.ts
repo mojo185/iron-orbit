@@ -2,11 +2,21 @@
 import type { LevelData } from '../sim/collide.ts'
 import { Bots, Nav } from '../sim/bots.ts'
 import { BTN, type Cmd, move } from '../sim/move.ts'
-import { type Ev, type Player, RULES, W, WEAPONS, World } from '../sim/world.ts'
+import { type Ev, type ModeId, modeId, type Player, RULES, W, WEAPONS, World } from '../sim/world.ts'
+import { pickSkins, skinOf } from '../skins.ts'
 import { lerp, wrap, type V3 } from '../sim/math.ts'
 import { connect, type Link } from './net.ts'
 import { packCmds, packSnap, quant, readCmds, readSnap, type Snap, VERSION } from './wire.ts'
-export type Opts = { name: string; team: number; level: number; bots: number; minutes: number; score: number }
+export type Opts = {
+  name: string
+  team: number
+  skin: string
+  mode: ModeId
+  level: number
+  bots: number
+  minutes: number
+  score: number
+}
 export interface Session {
   w: World
   me: number
@@ -21,7 +31,7 @@ export interface Session {
   onGone: (why: string) => void
   predictShot: boolean
 }
-type Row = [number, string, number, number]
+type Row = [id: number, name: string, team: number, bot: number, skin: string]
 const MAX = 8,
   names = RULES.botNames
 const navs = new Map<string, Nav>()
@@ -57,9 +67,9 @@ export class HostSession implements Session {
   worker: Worker | null = null
   constructor(level: LevelData, o: Opts, code = '') {
     this.o = o
-    this.w = new World(level, (Math.random() * 1e9) | 0, o.minutes, o.score)
+    this.w = new World(level, (Math.random() * 1e9) | 0, o.minutes, o.score, o.mode)
     this.bots = new Bots(this.w, sharedNav(this.w))
-    this.me = this.w.addPlayer(clean(o.name), o.team).id
+    this.me = this.w.addPlayer(clean(o.name), o.team, -1, skinOf(o.skin).id).id
     this.fill()
     if (code) {
       this.code = code
@@ -92,17 +102,34 @@ export class HostSession implements Session {
   fill() {
     const want = Math.max(0, Math.min(this.o.bots, MAX - this.humans()))
     let b = this.w.players.filter(p => p.bot >= 0)
-    while (b.length > want) {
-      this.w.removePlayer(b.pop()!.id)
-    }
+    const n = (t: number) => this.w.players.filter(p => p.team === t).length,
+      big = () => (n(0) > n(1) ? 0 : 1),
+      drop = (t: number) => {
+        // haal een bot weg uit het grootste team, zodat de teams gelijk blijven
+        const i = b.findLastIndex(p => p.team === t),
+          [p] = b.splice(i < 0 ? b.length - 1 : i, 1)
+        this.w.removePlayer(p.id)
+      }
+    while (b.length > want) drop(big())
+    if (this.w.mode.teams && Math.abs(n(0) - n(1)) > 1 && b.some(p => p.team === big())) drop(big())
     while (b.length < want) {
       const used = new Set(this.w.players.map(p => p.name)),
         nm = names.find((n, i) => !used.has(n) && (Math.random() < 0.5 || i > 8)) ?? names.find(n => !used.has(n))!
-      b.push(this.w.addPlayer(nm, (b.length + 1) & 1 ? 1 - this.o.team : this.o.team, this.o.level))
+      const t = n(0) === n(1) ? 1 - this.o.team : 1 - big(),
+        [skin] = pickSkins(
+          1,
+          this.w.players.map(p => p.skin)
+        )
+      b.push(this.w.addPlayer(nm, t, this.o.level, skin))
     }
   }
+  /** Je krijgt het team van je voorkeur, tenzij daar al meer mensen in zitten */
+  side(want: number) {
+    const n = (t: number) => this.w.players.filter(p => p.bot < 0 && p.team === t).length
+    return n(want) > n(1 - want) ? 1 - want : want
+  }
   rows(): Row[] {
-    return this.w.players.map(p => [p.id, p.name, p.team, p.bot])
+    return this.w.players.map(p => [p.id, p.name, p.team, p.bot, p.skin])
   }
   roster() {
     this.link?.send({ t: 'r', r: this.rows() })
@@ -119,10 +146,13 @@ export class HostSession implements Session {
       const b = this.w.players.find(p => p.bot >= 0)
       if (b) this.w.removePlayer(b.id)
     }
-    const p = this.w.addPlayer(clean(m.name), m.team === 1 ? 1 : 0)
+    const p = this.w.addPlayer(clean(m.name), this.side(m.team === 1 ? 1 : 0), -1, skinOf(m.skin).id)
     this.q.set(id, { id: p.id, cmds: [], last: 0, seen: performance.now() })
     this.fill()
-    this.link.send({ t: 'hi', id: p.id, r: this.rows(), min: this.w.mode.minutes, sc: this.w.mode.score, pr: this.w.projs }, id)
+    this.link.send(
+      { t: 'hi', id: p.id, r: this.rows(), md: this.w.modeId, min: this.w.mode.minutes, sc: this.w.mode.score, pr: this.w.projs },
+      id
+    )
     this.roster()
     this.onJoin(p.name)
   }
@@ -248,7 +278,7 @@ export class ClientSession implements Session {
           if (this.closed) return
           this.w = new World(l, 1)
           this.t0 = performance.now()
-          this.link.send({ t: 'join', v: VERSION, name: this.o.name, team: this.o.team }, id)
+          this.link.send({ t: 'join', v: VERSION, name: this.o.name, team: this.o.team, skin: this.o.skin }, id)
         },
         () => this.gone('De map van dit potje kan niet worden geladen. Controleer je verbinding.')
       )
@@ -258,6 +288,8 @@ export class ClientSession implements Session {
     if (m.t === 'bye') this.gone('De host is gestopt. Het potje is voorbij.')
     if (m.t === 'hi') {
       this.me = m.id as number
+      this.w.modeId = modeId(m.md)
+      this.w.mode = { ...RULES.modes[this.w.modeId] }
       this.w.mode.minutes = m.min as number
       this.w.mode.score = m.sc as number
       this.rows(m.r as Row[])
@@ -271,7 +303,7 @@ export class ClientSession implements Session {
   }
   rows(r: Row[]) {
     const w = this.w
-    for (const [id, name, team, bot] of r) {
+    for (const [id, name, team, bot, skin] of r) {
       let p = w.get(id)
       if (!p) {
         p = w.addPlayer(name, team, bot)
@@ -280,6 +312,7 @@ export class ClientSession implements Session {
       }
       p.name = clean(name)
       p.team = team ? 1 : 0
+      p.skin = skinOf(skin).id
       p.bot = bot
     }
     w.players = w.players.filter(p => r.some(x => x[0] === p.id))
@@ -295,6 +328,7 @@ export class ClientSession implements Session {
     if (this.snaps.length > 24) this.snaps.shift()
     w.left = s.left
     w.ended = s.ended
+    w.teams = s.teams
     w.items.forEach((x, i) => {
       x.wait = s.items & (1 << i) ? 0 : 1
     })

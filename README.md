@@ -1,6 +1,6 @@
 # IRON ORBIT
 
-Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: arena Drydock 9, negen wapens, iedereen tegen iedereen, bots en online spelen met een code.
+Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: arena Drydock 9, negen wapens, iedereen tegen iedereen of team deathmatch, twintig skins, bots en online spelen met een code.
 
 **Spelen:** https://mojo185.github.io/iron-orbit/
 
@@ -34,6 +34,13 @@ Alle getallen staan in `src/sim/rules.json`.
 
 Alle knoppen van de controller zijn te wijzigen. Zodra je een controller gebruikt, verdwijnen de aanraakknoppen.
 
+## Spelvormen en skins
+
+- **Iedereen tegen iedereen**: wie het eerst het doel haalt, wint.
+- **Team deathmatch**: rood tegen blauw, punten per team, geen schade aan teamgenoten. Bots vullen de teams aan. Lak en lampen van elke skin krijgen de teamkleur.
+
+Skins verschillen alleen van uiterlijk. Ze staan in `src/skins.ts`, de modellen in `public/a/skins/` en de beelden voor het menu in `public/ui/skin/`. Een skin wordt pas opgehaald als iemand hem draagt.
+
 ## Zelf draaien
 
 ```
@@ -51,7 +58,7 @@ Elke push naar `main` wordt getest en op GitHub Pages gezet.
 - `src/net/`: online spelen. Eén speler is de host en rekent alles uit; gasten voorspellen hun eigen beweging en krijgen 30 keer per seconde een compacte stand. Spelers vinden elkaar via openbare Nostr-relays, daarna loopt het verkeer rechtstreeks over WebRTC.
 - `src/render/`: Three.js met eigen shaders.
 - `src/input/`, `src/audio/`, `src/ui/`: besturing, geluid (wordt op het toestel berekend) en schermen.
-- `tools/`: maakt de arena en de spelbestanden. `tools/art/` draait in Blender en heeft de bronmodellen nodig die niet in deze repository staan.
+- `tools/`: maakt de arena en de spelbestanden. `tools/art/` draait in Blender en heeft de bronmodellen nodig die niet in deze repository staan. `tools/skins/` maakt een skin uit een tekening met voor-, zij- en achteraanzicht, in deze volgorde: `up`, `mask`, `recon`, `tex`, `rig`, `fin`, `pack.sh`, `tools/pack-models.ts`. In de alfa van de kleurtextuur betekent ongeveer 0,5 lak die de teamkleur krijgt en vanaf 0,8 licht.
 
 ## Techniek
 

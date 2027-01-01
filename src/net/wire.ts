@@ -2,7 +2,7 @@
 import type { Cmd, Body } from '../sim/move.ts'
 import { WEAPONS, type World, type Player } from '../sim/world.ts'
 /** Ophogen als berichten veranderen; oude en nieuwe versies kunnen niet samen spelen */
-export const VERSION = 3
+export const VERSION = 4
 export type SnapP = {
   id: number
   alive: boolean
@@ -23,6 +23,8 @@ export type Snap = {
   time: number
   left: number
   ended: number
+  /** Punten van rood en blauw */
+  teams: [number, number]
   ack: number
   items: number
   ps: SnapP[]
@@ -79,7 +81,7 @@ export function readCmds(b: ArrayBuffer): Cmd[] {
 const i16 = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v)))
 export function packSnap(w: World, me: Player | undefined, ack: number): ArrayBuffer {
   const n = w.players.length,
-    b = new ArrayBuffer(24 + n * 25 + (me ? 55 + 16 + 2 + WEAPONS.length : 0)),
+    b = new ArrayBuffer(28 + n * 25 + (me ? 55 + 16 + 2 + WEAPONS.length : 0)),
     d = new DataView(b)
   d.setUint8(0, 2)
   d.setFloat64(1, w.time)
@@ -93,7 +95,9 @@ export function packSnap(w: World, me: Player | undefined, ack: number): ArrayBu
   d.setUint32(18, it >>> 0)
   d.setUint8(22, n)
   d.setUint8(23, me ? 1 : 0)
-  let o = 24
+  d.setInt16(24, w.teams[0])
+  d.setInt16(26, w.teams[1])
+  let o = 28
   for (const p of w.players) {
     d.setUint8(o, p.id)
     d.setUint8(o + 1, (p.alive ? 1 : 0) | (p.body.ground ? 2 : 0) | (p.charge > 0 ? 4 : 0) | (p.protect > 0 ? 8 : 0))
@@ -135,18 +139,19 @@ export function packSnap(w: World, me: Player | undefined, ack: number): ArrayBu
 }
 export function readSnap(b: ArrayBuffer): Snap | null {
   const d = new DataView(b)
-  if (b.byteLength < 24 || d.getUint8(0) !== 2) return null
+  if (b.byteLength < 28 || d.getUint8(0) !== 2) return null
   const n = d.getUint8(22),
     s: Snap = {
       time: d.getFloat64(1),
       left: d.getFloat32(9),
       ended: d.getUint8(13) / 10,
+      teams: [d.getInt16(24), d.getInt16(26)],
       ack: d.getUint32(14),
       items: d.getUint32(18),
       ps: [],
       own: null
     }
-  let o = 24
+  let o = 28
   for (let i = 0; i < n; i++) {
     const f = d.getUint8(o + 1),
       g = (k: number, q: number) => d.getInt16(o + k) / q

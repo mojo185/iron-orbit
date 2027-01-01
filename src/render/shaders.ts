@@ -82,7 +82,7 @@ void main(){ vec4 p=vec4(position,1.); vec3 n=normal; vO=position;
 export const MODEL_FS =
   COMMON +
   /* glsl */ `
-uniform sampler2D tA, tB; uniform vec3 uAmb[6]; uniform vec3 uGlow; uniform vec4 uTint; uniform float uBlood, uFade, uEm, uT, uLift;
+uniform sampler2D tA, tB; uniform vec3 uAmb[6]; uniform vec3 uGlow; uniform vec4 uTint, uTeam; uniform float uBlood, uFade, uEm, uT, uLift;
 in vec2 vT; in vec3 vN, vP, vO; out vec4 o;
 float h3(vec3 p){ p=fract(p*.3183+.1); p*=17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float ns(vec3 x){ vec3 i=floor(x),f=fract(x); f=f*f*(3.-2.*f); return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
@@ -90,6 +90,8 @@ void main(){
   vec4 a=texture(tA,vT); vec4 b=texture(tB,vT); vec3 N=normalize(gl_FrontFacing?vN:-vN);
   vec3 dp1=dFdx(vP), dp2=dFdy(vP); vec2 u1=dFdx(vT), u2=dFdy(vT); vec3 p2=cross(dp2,N), p1=cross(N,dp1); vec3 T=p2*u1.x+p1*u2.x, B=p2*u1.y+p1*u2.y; float im=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-12));
   vec2 q=b.xy*2.-1.; vec3 n=normalize(T*im*q.x-B*im*q.y+N*sqrt(max(.05,1.-dot(q,q)))); vec3 v=normalize(cameraPosition-vP);
+  // personages: alfa rond de helft is lak die de teamkleur kan krijgen, daarboven is het licht
+  float gl=a.a; if(uTeam.a>.5){ gl=smoothstep(.70,.95,a.a); if(uTeam.a>1.5){ float pm=smoothstep(.15,.40,a.a)*(1.-smoothstep(.60,.72,a.a)), lu=dot(a.rgb,vec3(.3,.6,.1)); a.rgb=mix(a.rgb,uTeam.rgb*(.05+1.75*lu/(.5+lu)),pm); a.rgb=mix(a.rgb,(uTeam.rgb*.8+.12)*(.4+lu),gl); } }
   vec3 al=a.rgb*uTint.rgb*1.25; float ro=clamp(b.z,.1,1.), me=b.w;
   if(uBlood>0.){ float s=smoothstep(1.-uBlood*.55,1.-uBlood*.55+.07,ns(vO*9.)*.65+ns(vO*31.)*.35); al=mix(al,vec3(.055,.0025,.002),s); ro=mix(ro,.22,s); me=mix(me,0.,s); }
   vec3 n2=n*n; vec3 E=n2.x*(n.x>0.?uAmb[0]:uAmb[1])+n2.y*(n.y>0.?uAmb[2]:uAmb[3])+n2.z*(n.z>0.?uAmb[4]:uAmb[5]);
@@ -102,7 +104,7 @@ void main(){
   vec3 c=shade(al,me,ro,n,v,E,Ld,clamp(ll/(av+.05)*.6,0.,1.),clamp(av*1.9+uLift,.12,1.5));
   float rim=pow(1.-max(dot(N,v),0.),3.); c+=rim*(.25+.75*max(n.y,0.))*(av*.16+uLift*.10)*vec3(.72,.86,1.);
   c+=mix(vec3(.04),al,me)*key*min(ggx(max(dot(n,normalize(Kd+v)),0.),max(ro,.34)),6.)*.55; c+=uGlow*(.25+rim*1.6);
-  c+=a.rgb*a.a*a.a*uEm;
+  c+=a.rgb*gl*gl*uEm; if(uTeam.a>1.5) c+=uTeam.rgb*rim*.07;
 #ifdef FADE
   if(h3(floor(vO*140.))<uFade) discard;
 #endif

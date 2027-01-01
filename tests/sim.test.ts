@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { K, W, World, emptyCmd, WEAPONS, type Ev } from '../src/sim/world.ts'
+import { K, W, World, emptyCmd, WEAPONS, type Ev, centerOf } from '../src/sim/world.ts'
+import { HostSession } from '../src/net/session.ts'
 import { Bots, Nav } from '../src/sim/bots.ts'
 import { BTN, fits, move, newBody } from '../src/sim/move.ts'
 import { packSnap, readSnap } from '../src/net/wire.ts'
@@ -315,6 +316,74 @@ test('toestand gaat heel over de lijn', () => {
   assert.equal(s.own!.body.hookT, 1.25)
   assert.ok(s.own!.body.altHeld)
   assert.equal(s.ps[0].wep, 8)
+})
+test('teamspel: geen schade aan teamgenoten, punten per team en een winnend team', () => {
+  const w = new World(L, 3, 10, 2, 'tdm'),
+    a = w.addPlayer('a', 0),
+    b = w.addPlayer('b', 0),
+    c = w.addPlayer('c', 1)
+  for (const p of w.players) p.protect = 0
+  assert.ok(w.friends(a, b) && !w.friends(a, c) && !w.friends(a, a))
+  w.damage(b, a, 500, [0, 0, 1], 0, 1, centerOf(b), 'torso')
+  assert.ok(b.alive && b.health === 100)
+  w.damage(c, a, 500, [0, 0, 1], 0, 1, centerOf(c), 'torso')
+  assert.ok(!c.alive)
+  assert.deepEqual(w.teams, [1, 0])
+  w.damage(b, b, 500, [0, 0, 1], 0, 1, centerOf(b), 'torso')
+  assert.deepEqual(w.teams, [0, 0], 'eigen schuld kost een punt')
+  for (let i = 0; i < 2; i++) {
+    c.alive = true
+    c.health = 100
+    c.protect = 0
+    w.damage(c, a, 500, [0, 0, 1], 0, 1, centerOf(c), 'torso')
+  }
+  assert.ok(w.ended > 0)
+  const end = w.events.find(e => e.e === 'end')
+  assert.ok(end?.e === 'end' && end.team === 0)
+  assert.deepEqual(readSnap(packSnap(w, a, 0))!.teams, [2, 0])
+})
+test('teams blijven in balans als mensen in- en uitstappen', () => {
+  const o = { name: 'x', team: 0, skin: 'vex', mode: 'tdm' as const, level: 1, bots: 7, minutes: 5, score: 20 },
+    s = new HostSession(L, o),
+    diff = () => Math.abs(s.w.players.filter(p => p.team === 0).length * 2 - s.w.players.length)
+  assert.equal(s.w.players.length, 8)
+  assert.equal(diff(), 0)
+  assert.equal(new Set(s.w.players.map(p => p.skin)).size, 8, 'iedereen een eigen skin')
+  const ids: number[] = []
+  for (let i = 0; i < 4; i++) {
+    const p = s.w.addPlayer('m' + i, s.side(0), -1, 'orbis')
+    ids.push(p.id)
+    s.fill()
+    assert.equal(s.w.players.length, 8)
+    assert.ok(diff() <= 2, 'scheef ' + diff())
+  }
+  const t = (k: number) => s.w.players.filter(p => p.bot < 0 && p.team === k).length
+  assert.ok(Math.abs(t(0) - t(1)) <= 1, 'mensen verdeeld')
+  for (const id of ids) {
+    s.w.removePlayer(id)
+    s.fill()
+    assert.ok(diff() <= 2, 'scheef na vertrek ' + diff())
+  }
+})
+test('bots in een teamspel schieten alleen op tegenstanders', () => {
+  const w = new World(L, 9, 10, 15, 'tdm'),
+    b = new Bots(w)
+  for (let i = 0; i < 8; i++) w.addPlayer('b' + i, i % 2, 2)
+  let end: Ev | undefined,
+    hurt = 0
+  for (let n = 0; n < 60 * 240 && !end; n++) {
+    b.step(1 / 60)
+    w.step()
+    for (const e of w.events) {
+      if (e.e === 'hurt' && e.by >= 0 && e.by !== e.p) {
+        hurt++
+        assert.notEqual(w.get(e.by)!.team, w.get(e.p)!.team)
+      }
+      if (e.e === 'end') end = e
+    }
+    w.events.length = 0
+  }
+  assert.ok(hurt > 50 && end?.e === 'end' && end.team === (w.teams[0] > w.teams[1] ? 0 : 1))
 })
 for (const lvl of [0, 1, 2])
   test(`acht bots niveau ${lvl + 1} spelen een potje`, () => {

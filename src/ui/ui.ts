@@ -2,6 +2,7 @@
 import './style.css'
 import { RULES, WEAPONS, type Player, type World } from '../sim/world.ts'
 import { MAPS } from '../maps.ts'
+import { SKINS, skinOf } from '../skins.ts'
 import { type PadAct, PAD_DEFAULT, save, settings as S } from '../settings.ts'
 import { type Input, padLabel } from '../input/input.ts'
 
@@ -10,10 +11,12 @@ export const esc = (s: string) => s.replace(/[&<>"']/g, c => '&#' + c.charCodeAt
 // volledig adres: een los adres in een CSS-variabele wordt anders gezocht naast het stijlbestand
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href.split('#')[0]
 const COL = ['#E8F2FF', '#FF8A2A', '#FF3B2A', '#35C8FF', '#FF4FA3', '#E6DC2E', '#9A6BFF', '#3FD873', '#FFBE3C']
-export const FACTION = [
-  { name: 'Breakers', c: '#C8452B', t: '#ff6a4a' },
-  { name: 'Relay', c: '#3E78B8', t: '#6fb9ff' }
+export const TEAMS = [
+  { name: 'Rood', c: '#C8321F', t: '#ff6a4a' },
+  { name: 'Blauw', c: '#2F6FD0', t: '#6fb0ff' }
 ]
+/** Kleur bij een naam: die van het team, of in een vrij gevecht die van de skin */
+const tone = (w: World, p: Player) => (w.mode.teams ? TEAMS[p.team].t : skinOf(p.skin).c)
 const mask = (i: number) => `--m:url(${base}ui/i-${WEAPONS[i].id}.webp);--k:${COL[i]}`
 const CROSS = [
   'M0-20V-9M0 20V9M-20 0H-9M20 0H9',
@@ -31,6 +34,15 @@ const time = (s: number) => {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
 }
 
+const side = (t: string): Row => ({
+  k: 'pick',
+  t,
+  o: TEAMS.map(f => f.name),
+  i: () => S.team,
+  s: i => {
+    S.team = i
+  }
+})
 type Row =
   | { k: 'go'; t: string; f: () => void; v?: string }
   | { k: 'btn'; t: string; f: () => void; v?: string }
@@ -144,10 +156,16 @@ export class Ui {
     const many = me.has.filter(Boolean).length > 5
     this.set('many', many, () => document.body.classList.toggle('many', many))
     const op = this.rank(w).find(p => p !== me)
-    this.text('#s-me', me.score)
+    const T = w.mode.teams
+    this.set('teams', T ? me.team : -1, () => {
+      $('#s-me').style.color = $('#s-mn').style.color = T ? TEAMS[me.team].t : ''
+      $('#s-op').style.color = $('#s-on').style.color = T ? TEAMS[1 - me.team].t : ''
+      $('#s-mn').textContent = T ? TEAMS[me.team].name : 'Jij'
+    })
+    this.text('#s-me', T ? w.teams[me.team] : me.score)
     this.text('#s-time', time(w.left))
-    this.text('#s-on', op?.name ?? '')
-    this.text('#s-op', op?.score ?? 0)
+    this.text('#s-on', T ? TEAMS[1 - me.team].name : (op?.name ?? ''))
+    this.text('#s-op', T ? w.teams[1 - me.team] : (op?.score ?? 0))
     this.set('on', onTarget, () => $('#cross').classList.toggle('on', onTarget))
     this.set('dead', me.alive, () => {
       $('#cross').style.visibility = me.alive ? '' : 'hidden'
@@ -201,8 +219,8 @@ export class Ui {
   net(s: string) {
     this.text('#net', s)
   }
-  feed(by: Player | undefined, o: Player, w: number, me: number) {
-    const n = (p: Player) => `<b style="color:${p.id === me ? '#fff' : FACTION[p.team].t}">${p.id === me ? 'Jij' : esc(p.name)}</b>`,
+  feed(W: World, by: Player | undefined, o: Player, w: number, me: number) {
+    const n = (p: Player) => `<b style="color:${p.id === me ? '#fff' : tone(W, p)}">${p.id === me ? 'Jij' : esc(p.name)}</b>`,
       d = document.createElement('div')
     const icon = w >= 0 ? `<i class="wi" style="${mask(w)}"></i>` : ''
     d.innerHTML =
@@ -236,13 +254,24 @@ export class Ui {
       return
     }
     const on = !!rtt?.size,
-      rows = this.rank(w)
-        .map(
-          p =>
-            `<tr class="${p.id === me ? 'me' : ''}"><td><div class="em" style="--f:${FACTION[p.team].c}"></div></td><td>${esc(p.name)}${p.bot >= 0 ? ' <span style="opacity:.6">bot</span>' : ''}</td><td>${p.score}</td><td>${p.deaths}</td>${on ? `<td>${p.bot >= 0 ? '' : rtt!.has(p.id) ? Math.round(rtt!.get(p.id)!) + ' ms' : ''}</td>` : ''}</tr>`
-        )
-        .join('')
-    const html = `<h1>${title || 'Iedereen tegen iedereen'}</h1><p>${note || `Tot ${w.mode.score} uitschakelingen, nog ${time(w.left)}`}</p><table><tr><th></th><th>Piloot</th><th>Punten</th><th>Uitgeschakeld</th>${on ? '<th>Vertraging</th>' : ''}</tr>${rows}</table>`
+      T = w.mode.teams,
+      line = (p: Player) =>
+        `<tr class="${p.id === me ? 'me' : ''}"><td><img src="${base}ui/skin/${skinOf(p.skin).id}.webp" alt="" style="--f:${tone(w, p)}"></td><td>${esc(p.name)}${p.bot >= 0 ? ' <span style="opacity:.6">bot</span>' : ''}</td><td>${p.score}</td><td>${p.deaths}</td>${on ? `<td>${p.bot >= 0 ? '' : rtt!.has(p.id) ? Math.round(rtt!.get(p.id)!) + ' ms' : ''}</td>` : ''}</tr>`,
+      rank = this.rank(w),
+      rows = T
+        ? [0, 1]
+            .sort((a, b) => w.teams[b] - w.teams[a])
+            .map(
+              t =>
+                `<tr class="team" style="--f:${TEAMS[t].c}"><td colspan="2">Team ${TEAMS[t].name}</td><td>${w.teams[t]}</td><td></td>${on ? '<td></td>' : ''}</tr>` +
+                rank
+                  .filter(p => p.team === t)
+                  .map(line)
+                  .join('')
+            )
+            .join('')
+        : rank.map(line).join('')
+    const html = `<h1>${title || w.mode.name}</h1><p>${note || `Tot ${w.mode.score} uitschakelingen, nog ${time(w.left)}`}</p><table><tr><th></th><th>Piloot</th><th>Punten</th><th>Uitgeschakeld</th>${on ? '<th>Vertraging</th>' : ''}</tr>${rows}</table>`
     this.set('board', html, () => {
       e.innerHTML = html
     })
@@ -303,6 +332,7 @@ export class Ui {
           S.bots = v
         }
       })
+    const team = S.mode === 'tdm'
     const mins: Row = {
         k: 'range',
         t: 'Speeltijd',
@@ -318,14 +348,32 @@ export class Ui {
       goal: Row = {
         k: 'range',
         t: 'Punten om te winnen',
-        a: 5,
-        b: 50,
-        d: 5,
-        g: () => S.score,
+        a: team ? 10 : 5,
+        b: team ? 150 : 50,
+        d: team ? 10 : 5,
+        g: () => (team ? S.teamScore : S.score),
         s: v => {
-          S.score = v
+          if (team) S.teamScore = v
+          else S.score = v
         }
-      }
+      },
+      mode: Row[] = [
+        {
+          k: 'pick',
+          t: 'Spelvorm',
+          o: ['Iedereen', 'Team deathmatch'],
+          i: () => +team,
+          s: i => {
+            S.mode = i ? 'tdm' : 'ffa'
+            const n = this.focusables().indexOf(document.activeElement as HTMLElement),
+              y = this.menu.scrollTop
+            this.show(name)
+            this.focusables()[n]?.focus({ preventScroll: true })
+            this.menu.scrollTop = y
+          }
+        },
+        ...(team ? [side('Jouw team')] : [])
+      ]
     if (name === 'main') {
       const box = document.createElement('div')
       this.menu.innerHTML = `<img class="logo" src="${base}ui/logo.webp" alt="IRON ORBIT" width="1000" height="163">`
@@ -336,6 +384,7 @@ export class Ui {
         { k: 'btn', t: 'Potje maken', f: () => this.show('make') },
         { k: 'btn', t: 'Meedoen met code', f: () => this.show('join') },
         { k: 'btn', t: 'Oefenen met bots', f: () => this.show('bots') },
+        { k: 'btn', t: 'Skins', v: skinOf(S.skin).name, f: () => this.show('skins') },
         { k: 'btn', t: 'Instellingen', f: () => this.show('settings') }
       ]
       if (A.install) rows.push({ k: 'btn', t: 'Installeren als app', f: () => A.install?.() })
@@ -352,14 +401,32 @@ export class Ui {
       }
       const f = document.createElement('div')
       f.className = 'foot'
-      f.innerHTML = `<div class="em" style="--f:${FACTION[S.team].c}"></div><div><b>${esc(S.name)}</b>${FACTION[S.team].name}</div>`
+      f.innerHTML = `<img src="${base}ui/skin/${skinOf(S.skin).id}.webp" alt=""><div><b>${esc(S.name)}</b>${skinOf(S.skin).name}</div>`
       this.menu.append(f)
     } else if (name === 'bots') {
       this.head('Oefenen met bots', m)
-      this.rows(this.menu, [...arena, level, bots(), mins, goal, { k: 'go', t: 'Start', f: A.bots }, { k: 'sm', t: 'Terug', f: m }])
+      this.rows(this.menu, [
+        ...mode,
+        ...arena,
+        level,
+        bots(),
+        mins,
+        goal,
+        { k: 'go', t: 'Start', f: A.bots },
+        { k: 'sm', t: 'Terug', f: m }
+      ])
     } else if (name === 'make') {
       this.head('Potje maken', m)
-      this.rows(this.menu, [{ k: 'go', t: 'Potje openen', f: A.host }, ...arena, bots(), level, mins, goal, { k: 'sm', t: 'Terug', f: m }])
+      this.rows(this.menu, [
+        { k: 'go', t: 'Potje openen', f: A.host },
+        ...mode,
+        ...arena,
+        bots(),
+        level,
+        mins,
+        goal,
+        { k: 'sm', t: 'Terug', f: m }
+      ])
       this.par(
         'Jij bent de host: het potje draait op jouw apparaat en stopt als jij stopt. Met maximaal 8 spelers; bots maken plaats voor mensen.'
       )
@@ -433,14 +500,61 @@ export class Ui {
         { k: 'btn', t: 'Instellingen', f: () => this.show('settings', 'pause:' + data) },
         { k: 'btn', t: 'Potje verlaten', f: A.quit }
       ])
-    } else if (name === 'settings') this.settings(data)
+    } else if (name === 'skins') this.skins(data)
+    else if (name === 'settings') this.settings(data)
     else if (name === 'pad') this.padMap(data)
     this.first()
   }
   first() {
     const f = this.focusables()
-    ;((this.screen === 'join' ? f[0] : f.find(e => e.classList.contains('go'))) ?? f[0])?.focus({ preventScroll: true })
+    ;(
+      (this.screen === 'skins' ? this.menu.querySelector<HTMLElement>('.skin.sel') : null) ??
+      (this.screen === 'join' ? f[0] : f.find(e => e.classList.contains('go'))) ??
+      f[0]
+    )?.focus({ preventScroll: true })
     this.menu.scrollTop = 0
+  }
+  /** Alle personages naast elkaar, met het gekozen personage groot in beeld */
+  private skins(data: string) {
+    const back = () => this.show(data || 'main')
+    this.head('Skins', back)
+    this.menu.classList.add('wide')
+    const box = document.createElement('div'),
+      grid = document.createElement('div'),
+      big = document.createElement('div')
+    box.className = 'skins'
+    grid.className = 'grid'
+    big.className = 'big'
+    big.innerHTML = '<img alt=""><div><h2></h2><p></p></div>'
+    const look = (id: string) => {
+      const s = skinOf(id),
+        im = big.querySelector('img')!
+      im.src = `${base}ui/skin/${s.id}-f.webp`
+      im.alt = s.name
+      big.querySelector('h2')!.textContent = s.name
+      big.querySelector('p')!.textContent = s.line
+    }
+    for (const s of SKINS) {
+      const b = document.createElement('button')
+      b.className = 'skin' + (s.id === skinOf(S.skin).id ? ' sel' : '')
+      b.dataset.f = ''
+      b.innerHTML = `<img src="${base}ui/skin/${s.id}.webp" alt="" width="192" height="160"><span>${s.name}</span>`
+      b.onfocus = () => look(s.id)
+      b.onclick = () => {
+        this.act.click()
+        S.skin = s.id
+        save()
+        grid.querySelector('.sel')?.classList.remove('sel')
+        b.classList.add('sel')
+        look(s.id)
+        this.act.changed('skin')
+      }
+      grid.append(b)
+    }
+    box.append(grid, big)
+    this.menu.append(box)
+    this.rows(big.querySelector('div')!, [{ k: 'go', t: 'Klaar', f: back }])
+    look(S.skin)
   }
   private head(t: string, back: () => void) {
     this.menu.innerHTML = `<h1>${t}</h1>`
@@ -585,15 +699,9 @@ export class Ui {
         }
       },
       {
-        k: 'pick',
-        t: 'Factie',
-        o: FACTION.map(f => f.name),
-        i: () => S.team,
-        s: i => {
-          S.team = i
-          c('team')
-        }
-      }
+        ...side('Voorkeur bij teams')
+      },
+      ...(data ? [] : [{ k: 'sm', t: 'Skin kiezen', v: skinOf(S.skin).name, f: () => this.show('skins', 'settings') } as Row])
     ])
     sec('Beeld', [
       {
@@ -712,7 +820,7 @@ export class Ui {
     ])
     this.rows(this.menu, [{ k: 'go', t: 'Klaar', f: back }])
     this.par(
-      'Bots en geluiden worden op je eigen toestel berekend. Personages op basis van MakeHuman, materialen van Poly Haven, lettertype Saira Condensed.'
+      'Bots en geluiden worden op je eigen toestel berekend. Breaker en Relay op basis van MakeHuman, materialen van Poly Haven, lettertype Saira Condensed.'
     )
   }
   private padMap(data: string) {

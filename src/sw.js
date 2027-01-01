@@ -1,7 +1,7 @@
 // Bewaart het hele spel op het toestel. Elk bestand staat in de opslag onder zijn controlegetal
 const FILES = __FILES__
-// andere maps dan de eerste horen niet bij de eerste download; die komen op de achtergrond of zodra je ze kiest
-const later = f => /^a\/[^/]+\//.test(f) && !f.startsWith('a/drydock9/')
+// skins en andere maps dan de eerste horen niet bij de eerste download; die komen op de achtergrond of zodra je ze nodig hebt
+const later = f => (/^a\/[^/]+\//.test(f) && !f.startsWith('a/drydock9/')) || /^ui\/skin\/.*-f\.webp$/.test(f)
 const CACHE = 'iron-orbit',
   root = new URL('./', self.location).href
 const key = f => root + f + '?v=' + FILES[f]
