@@ -1,10 +1,12 @@
-# export_arena.py : arena.blend -> arena.glb en crane.glb, en env.exr -> env.png
-import bpy, numpy as np, os
+# export_arena.py <map> : arena.blend -> arena.glb en crane.glb, en env.exr -> env.png
+import bpy, numpy as np, os, sys
 from PIL import Image
-O = '/tmp/out/'; PUB = os.path.dirname(os.path.abspath(__file__)) + '/../../public/a/'
+MAP = sys.argv[1]; O = f'/tmp/out/{MAP}/'; PUB = os.path.dirname(os.path.abspath(__file__)) + f'/../../public/a/{MAP}/'
 bpy.ops.wm.open_mainfile(filepath=O + 'arena.blend')
 for name in ('arena', 'crane'):
-    ob = bpy.data.objects[name]; me = ob.data; n = len(me.loops)
+    ob = bpy.data.objects.get(name)
+    if not ob: continue
+    me = ob.data; n = len(me.loops)
     face = np.empty(n, 'i4')
     for p in me.polygons: face[p.loop_start:p.loop_start + p.loop_total] = p.index
     lay = np.empty(len(me.polygons), 'i4'); me.attributes['lay'].data.foreach_get('value', lay)

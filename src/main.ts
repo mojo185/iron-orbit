@@ -21,6 +21,8 @@ const $ = (q: string) => document.querySelector(q) as HTMLElement
 const canvas = $('#c') as HTMLCanvasElement,
   coarse = matchMedia('(pointer:coarse)').matches
 const dev = new URLSearchParams(location.search)
+// proefstand: ?map=skyhook begint op die map zonder het menu
+if (dev.has('map')) S.map = mapOf(dev.get('map')).id
 
 /** Kies een begin; de rekenresolutie past zich daarna vanzelf aan */
 function quality(): Quality {
