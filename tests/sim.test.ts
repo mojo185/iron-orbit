@@ -91,6 +91,7 @@ for (const id of ['drydock9', 'skyhook', 'furnace', 'hollow']) {
     const s = n.near(M.spawns[0].slice(0, 3) as V3),
       bad: string[] = []
     assert.ok(M.items.length <= 32)
+    assert.ok(M.spawns.length >= 18, 'te weinig startpunten voor 16 deelnemers')
     for (const p of [...M.items.map(i => i.p), ...M.spawns.map(s => s.slice(0, 3))] as V3[]) {
       const q = n.near(p)
       if (q < 0 || Math.abs(n.n[q][1] - p[1]) > 0.6) bad.push('geen looppunt ' + p)
@@ -123,6 +124,18 @@ for (const id of ['drydock9', 'skyhook', 'furnace', 'hollow']) {
     assert.ok(k > 15 && z < k / 3, `${k} uitschakelingen, ${z} eigen schuld`)
   })
 }
+test('vol potje: 15 bots met eigen naam, hoogstens 8 skins, en niemand start in een ander', () => {
+  for (const id of ['drydock9', 'skyhook', 'furnace', 'hollow']) {
+    const s = new HostSession(map(id), { name: 'A', team: 0, skin: 'apex', mode: 'ffa', level: 2, bots: 15, minutes: 5, score: 99 }),
+      P = s.w.players
+    assert.equal(P.length, 16)
+    assert.equal(new Set(P.map(p => p.name)).size, 16)
+    assert.ok(new Set(P.map(p => p.skin)).size <= 8)
+    for (const a of P) for (const b of P) if (a !== b) assert.ok(dist(a.body.pos, b.body.pos) > 1, id + ' ' + a.body.pos)
+    for (let i = 0; i < 60; i++) s.step(emptyCmd())
+    assert.equal(readSnap(packSnap(s.w, P[0], 1))!.ps.length, 16)
+  }
+})
 const map = (id: string) => JSON.parse(readFileSync(new URL(`../level/${id}.json`, import.meta.url), 'utf8')) as LevelData
 test('Skyhook: lage zwaartekracht, lift brengt je naar boven, vallen is uit', () => {
   const c = new Collider(map('skyhook')),
@@ -381,18 +394,18 @@ test('teamspel: geen schade aan teamgenoten, punten per team en een winnend team
   assert.deepEqual(readSnap(packSnap(w, a, 0))!.teams, [2, 0])
 })
 test('teams blijven in balans als mensen in- en uitstappen', () => {
-  const o = { name: 'x', team: 0, skin: 'vex', mode: 'tdm' as const, level: 1, bots: 7, minutes: 5, score: 20 },
+  const o = { name: 'x', team: 0, skin: 'vex', mode: 'tdm' as const, level: 1, bots: 15, minutes: 5, score: 20 },
     s = new HostSession(L, o),
     diff = () => Math.abs(s.w.players.filter(p => p.team === 0).length * 2 - s.w.players.length)
-  assert.equal(s.w.players.length, 8)
+  assert.equal(s.w.players.length, 16)
   assert.equal(diff(), 0)
-  assert.equal(new Set(s.w.players.map(p => p.skin)).size, 8, 'iedereen een eigen skin')
+  assert.equal(new Set(s.w.players.map(p => p.skin)).size, 8, 'niet meer dan acht skins')
   const ids: number[] = []
   for (let i = 0; i < 4; i++) {
     const p = s.w.addPlayer('m' + i, s.side(0), -1, 'orbis')
     ids.push(p.id)
     s.fill()
-    assert.equal(s.w.players.length, 8)
+    assert.equal(s.w.players.length, 16)
     assert.ok(diff() <= 2, 'scheef ' + diff())
   }
   const t = (k: number) => s.w.players.filter(p => p.bot < 0 && p.team === k).length

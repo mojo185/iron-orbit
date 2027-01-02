@@ -269,5 +269,24 @@
     { "name": "Elite", "react": 0.25, "error": 3, "turn": 9, "jump": 0.85, "dodge": 0.8, "lead": 1, "greed": 60, "fire": 0.97 },
     { "name": "Champion", "react": 0.18, "error": 1.5, "turn": 12, "jump": 0.95, "dodge": 0.95, "lead": 1, "greed": 80, "fire": 1 }
   ],
-  "botNames": ["Vega", "Rook", "Halley", "Titan", "Mimas", "Juno", "Castor", "Orcus", "Dione", "Kestrel", "Ymir", "Phobos"]
+  "botNames": [
+    "Vega",
+    "Rook",
+    "Halley",
+    "Titan",
+    "Mimas",
+    "Juno",
+    "Castor",
+    "Orcus",
+    "Dione",
+    "Kestrel",
+    "Ymir",
+    "Phobos",
+    "Rhea",
+    "Elara",
+    "Leda",
+    "Thebe",
+    "Nereid",
+    "Callisto"
+  ]
 }

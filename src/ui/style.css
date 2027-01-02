@@ -853,6 +853,25 @@ body[data-mode='pad'] .skin:focus,
   font-size: 1.15rem;
   border-top: 1px solid rgba(236, 234, 228, 0.1);
 }
+/* veel deelnemers: lagere regels, zodat het hele bord op een telefoon past */
+#board.vol {
+  padding: 0.5rem 1.1rem 0.6rem;
+}
+#board.vol h1 {
+  font-size: 1.3rem;
+}
+#board.vol table {
+  margin-top: 0.15rem;
+}
+#board.vol td,
+#board.vol th {
+  padding-block: 0;
+  font-size: 1rem;
+  line-height: min(1.3rem, 4.6vh);
+}
+#board.vol td img {
+  height: min(1.2rem, 4.3vh);
+}
 #load {
   position: fixed;
   inset: 0;

@@ -32,7 +32,10 @@ export interface Session {
   predictShot: boolean
 }
 type Row = [id: number, name: string, team: number, bot: number, skin: string]
-const MAX = 8,
+/** Deelnemers in totaal, hoeveel daarvan mensen mogen zijn, en hoeveel verschillende skins er tegelijk worden geladen */
+const MAX = 16,
+  HUMANS = 8,
+  LOOKS = 8,
   names = RULES.botNames
 const navs = new Map<string, Nav>()
 /** Looproutes zijn per map altijd gelijk, dus maar één keer uitrekenen */
@@ -75,7 +78,7 @@ export class HostSession implements Session {
       this.code = code
       this.online = true
       const L = (this.link = connect(code, () => {}))
-      L.onJoin = id => L.send({ t: 'host', v: VERSION, full: this.humans() >= MAX, map: this.w.col.data.id }, id)
+      L.onJoin = id => L.send({ t: 'host', v: VERSION, full: this.humans() >= HUMANS, map: this.w.col.data.id }, id)
       L.onLeave = id => {
         const p = this.q.get(id)
         if (p) {
@@ -116,10 +119,13 @@ export class HostSession implements Session {
       const used = new Set(this.w.players.map(p => p.name)),
         nm = names.find((n, i) => !used.has(n) && (Math.random() < 0.5 || i > 8)) ?? names.find(n => !used.has(n))!
       const t = n(0) === n(1) ? 1 - this.o.team : 1 - big(),
-        [skin] = pickSkins(
-          1,
-          this.w.players.map(p => p.skin)
-        )
+        worn = this.w.players.map(p => p.skin),
+        looks = [...new Set(worn)],
+        // bij een vol potje delen bots een skin, zodat een telefoon er nooit meer dan acht hoeft te laden
+        skin =
+          looks.length < LOOKS
+            ? pickSkins(1, worn)[0]
+            : looks.sort((a, b) => worn.filter(s => s === a).length - worn.filter(s => s === b).length)[0]
       b.push(this.w.addPlayer(nm, t, this.o.level, skin))
     }
   }
@@ -136,9 +142,9 @@ export class HostSession implements Session {
   }
   msg(m: Record<string, unknown>, id: string) {
     if (m?.t === 'hey' && !this.q.has(id))
-      this.link?.send({ t: 'host', v: VERSION, full: this.humans() >= MAX, map: this.w.col.data.id }, id)
+      this.link?.send({ t: 'host', v: VERSION, full: this.humans() >= HUMANS, map: this.w.col.data.id }, id)
     if (m?.t !== 'join' || this.q.has(id) || !this.link) return
-    if (this.humans() >= MAX || m.v !== VERSION) {
+    if (this.humans() >= HUMANS || m.v !== VERSION) {
       this.link.send({ t: 'full' }, id)
       return
     }

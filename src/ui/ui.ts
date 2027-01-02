@@ -251,6 +251,7 @@ export class Ui {
   board(w: World | null, me = -1, title = '', note = '', rtt?: Map<number, number>) {
     const e = $('#board')
     e.hidden = !w
+    e.classList.toggle('vol', !!w && w.players.length > 9)
     if (!w) {
       this.seen.delete('board')
       return
@@ -323,7 +324,7 @@ export class Ui {
           S.level = i
         }
       },
-      bots = (max = 7): Row => ({
+      bots = (max = 15): Row => ({
         k: 'range',
         t: 'Aantal bots',
         a: name === 'make' ? 0 : 1,
@@ -383,6 +384,7 @@ export class Ui {
       this.menu.append(box)
       const rows: Row[] = [
         { k: 'go', t: 'Speel nu', f: A.play },
+        ...arena,
         { k: 'btn', t: 'Potje maken', f: () => this.show('make') },
         { k: 'btn', t: 'Meedoen met code', f: () => this.show('join') },
         { k: 'btn', t: 'Oefenen met bots', f: () => this.show('bots') },
@@ -430,7 +432,7 @@ export class Ui {
         { k: 'sm', t: 'Terug', f: m }
       ])
       this.par(
-        'Jij bent de host: het potje draait op jouw apparaat en stopt als jij stopt. Met maximaal 8 spelers; bots maken plaats voor mensen.'
+        'Jij bent de host: het potje draait op jouw apparaat en stopt als jij stopt. Met maximaal 8 mensen, en samen met de bots hoogstens 16. Is het vol, dan maakt een bot plaats.'
       )
     } else if (name === 'hosted') {
       this.head('Je potje staat open', A.resume)
