@@ -74,5 +74,6 @@ Elke push naar `main` wordt getest en op GitHub Pages gezet.
 
 - Lichaamsvorm van de personages: basismodel van [MakeHuman](http://www.makehumancommunity.org/) (CC0)
 - Materialen: [Poly Haven](https://polyhaven.com/) (CC0)
+- Stemmen: bewerkte opnames uit [Freedoom](https://freedoom.github.io/) (BSD-licentie, zie `public/licenties.txt`)
 - Lettertype: Saira Condensed (SIL Open Font License)
 - [Three.js](https://threejs.org/) (MIT) en [Trystero](https://github.com/dmotz/trystero) (MIT)

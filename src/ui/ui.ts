@@ -829,6 +829,13 @@ export class Ui {
       },
       { k: 'sm', t: 'Luidsprekers testen', f: say => this.act.speakers(say) },
       yes(
+        'Stemmen van personages',
+        () => S.cries,
+        b => {
+          S.cries = b
+        }
+      ),
+      yes(
         'Omroepstem',
         () => S.voice,
         b => {
@@ -838,7 +845,7 @@ export class Ui {
     ])
     this.rows(this.menu, [{ k: 'go', t: 'Klaar', f: back }])
     this.par(
-      'Voor 5.1 moet je toestel of ontvanger in het systeem op 5.1 staan. Bots worden op je eigen toestel berekend. Breaker en Relay op basis van MakeHuman, materialen van Poly Haven, lettertype Saira Condensed.'
+      'Voor 5.1 moet je toestel of ontvanger in het systeem op 5.1 staan. Bots worden op je eigen toestel berekend. Breaker en Relay op basis van MakeHuman, materialen van Poly Haven, lettertype Saira Condensed, stemmen naar opnames uit Freedoom (zie licenties.txt).'
     )
   }
   private padMap(data: string) {

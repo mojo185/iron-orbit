@@ -156,12 +156,14 @@ MIX = {
     'crack': (11, 24, 31, 25, 9),
     'heavy': (17, 32, 31, 16, 4),
     'dull': (10, 36, 38, 14, 2),
+    'voice': (2, 20, 44, 28, 6),
 }
 KIND = {
+    'voice': ('mau', 'mpijn', 'mdood', 'mval', 'kau', 'kpijn', 'kdood', 'kval'),
     'crack': ('static', 'shard', 'longwave', 'tether', 'split'),
     'heavy': ('boom', 'boomS', 'implode', 'singularity', 'hole', 'wave', 'comet', 'payload', 'orb', 'field', 'jet'),
     'dull': ('clunk', 'hurt', 'arm', 'swap', 'weapon', 'kill', 'tick', 'empty', 'idle', 'charge', 'fieldshot', 'burn'),
-    None: ('whiz', 'shatter', 'tumble', 'ric', 'saw'),
+    None: ('adem', 'whiz', 'shatter', 'tumble', 'ric', 'saw'),
 }
 
 
@@ -469,6 +471,58 @@ for k, f, per, l, lf in (
     ('tumble', tumble, 1.0, 0.16, 0),
 ):
     add(k, loop(f, per), l, lf, 1, per)
+
+# ---------- stemmen: echte kreten uit Freedoom (BSD-licentie, zie freedoom/COPYING.txt), lager en door een helm
+def cry(name, rate, a=0.0, b=9.0):
+    """rate onder 1 maakt de stem lager en groter; a en b: stuk van de opname in seconden"""
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'freedoom', f'ds{name}.wav')
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', f, '-af', f'atrim={a}:{b}', '-f', 'f32le', '-ac', '1', '-ar', str(int(SR / rate)), '-'], capture_output=True, check=True).stdout
+    x = hp(np.frombuffer(raw, '<f4').astype(float), 70)
+    x = unit(x)
+    # ruis van de oude opname wegdrukken waar niemand roept
+    e = np.sqrt(lp(x * x, 25).clip(0))
+    x = x * np.clip((e / (e.max() + 1e-9) - 0.03) / 0.08, 0, 1)
+    k = np.nonzero(np.abs(x) > 0.03)[0]
+    x = x[max(0, k[0] - 200) : k[-1] + 400]
+    n = min(len(x), int(0.05 * SR))
+    x[-n:] *= np.linspace(1, 0, n)
+    return x
+
+
+def helm(x, machine):
+    n = len(x) + int(0.22 * SR)
+    x = np.pad(x, (0, n - len(x)))
+    t = np.arange(n) / SR
+    e = np.sqrt(lp(x * x, 30).clip(0))
+    # keelklank een octaaf lager en schorre adem, die met de stem meebewegen
+    sub = lp(np.abs(x) - e, 420)
+    y = x + 0.7 * unit(sub) * e.max() * 1.2 + 0.1 * bp(R.standard_normal(n), 900, 4200) * e
+    if machine:
+        y = 0.45 * y + 0.9 * y * np.sign(np.sin(2 * np.pi * 58 * t)) + 0.5 * y * np.sin(2 * np.pi * 173 * t)
+        for d, g in ((0.0071, 0.55), (0.0113, 0.4)):
+            i = int(d * SR)
+            z = np.zeros(n)
+            z[i:] = y[:-i]
+            y = y + g * z
+    y = sat(unit(y), 1.9 if machine else 1.4)
+    return room(y, 0.45, 0.22, 2400, 0.8)
+
+
+for pre, machine in (('m', False), ('k', True)):
+    for i, a in enumerate((('noway', 0.95), ('ouch', 0.8), ('plpain', 0.95, 0, 0.3), ('popain', 0.85, 0, 0.26))):
+        add(f'{pre}au{i}', helm(cry(*a), machine), 0.27)
+    for i, a in enumerate((('plpain', 0.8), ('popain', 0.78), ('podth2', 0.95, 0, 0.45), ('ssdth', 0.72, 0, 0.5))):
+        add(f'{pre}pijn{i}', helm(cry(*a), machine), 0.34)
+    for i, a in enumerate((('pldeth', 0.74), ('podth3', 0.92), ('podth1', 1.0, 0, 1.45), ('ssdth', 0.7), ('podth2', 0.82))):
+        add(f'{pre}dood{i}', helm(cry(*a), machine), 0.38, 0, 1.2)
+    add(f'{pre}val', helm(cry('pdiehi', 0.66), machine), 0.34, 0, 1.3)
+for i in range(2):  # zware adem in de helm als je bijna uitgeschakeld bent
+    d = 1.5
+    t = T(d)
+    y = np.zeros(len(t))
+    for c, w, lo, hi, g in ((0.3, 0.14, 700, 2600, 0.7), (0.92, 0.2, 350, 1700, 1.0)):
+        y += bp(R.standard_normal(len(t)), lo, hi) * np.exp(-(((t - c - 0.02 * i) / w) ** 2)) * g * (1 + 0.25 * np.sin(2 * np.pi * 31 * t))
+    add(f'adem{i}', room(y, 0.15, 0.2, 2400, 0.5), 0.1)
 
 # ---------- schrijven: lengte van de lijst, de lijst, daarna alle mp3-bestanden achter elkaar
 wav = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp()
