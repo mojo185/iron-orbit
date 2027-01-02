@@ -613,7 +613,10 @@ class Game {
         }
         break
       case 'hurt': {
-        if (seen && e.p !== me) st.hit(e.p, e.at, e.dir, e.dmg)
+        if (seen && e.p !== me) {
+          if (e.z) st.scald(e.at, e.z)
+          else st.hit(e.p, e.at, e.dir, e.dmg)
+        }
         if (e.by === me && e.p !== me) {
           const head = e.part === 'head'
           this.ui.hit(false, head)
@@ -621,7 +624,10 @@ class Game {
         }
         if (e.p === me) {
           st.hurt = Math.min(1, st.hurt + Math.min(0.25, e.dmg / 50) + e.dmg / 70)
-          a.play('hurt', 0.8)
+          a.play('hurt', e.z ? 0.55 : 0.8)
+          if (e.z) a.play(e.z === 'stroom' ? 'shock' : e.z === 'lift' || e.z === 'ventilator' ? 'clang' : 'sear', 0.9)
+          // laag houden: vlak voor de ogen worden vonken grote vlekken
+          if (e.z) st.scald([e.at[0], w.get(me)!.body.pos[1] + 0.25, e.at[2]], e.z)
           this.input.rumble(0.5, 0.6, 120)
           if (e.by !== me && e.by >= 0) this.ui.hurt(wrap(Math.atan2(e.dir[0], e.dir[2]) - this.yaw) * -1)
         }
@@ -639,7 +645,7 @@ class Game {
           }
         }
         if (this.demo) break
-        this.ui.feed(w, k, o, e.w, me)
+        this.ui.feed(w, k, o, e.w, me, e.z)
         if (e.by === me && e.p !== me) {
           this.ui.hit(true)
           a.play('kill', 0.8)

@@ -80,6 +80,29 @@ const G: Record<string, [number, Gen]> = {
       }
     }
   ],
+  // schade door de map: sissend heet, stroomstoot, klap van metaal
+  sear: [
+    0.5,
+    (c, o) => {
+      hiss(c, o, 'highpass', 3200, 1500, 0.8, 0, 0.42, 0.7, 0.01)
+      hiss(c, o, 'bandpass', 900, 420, 2, 0, 0.2, 0.5, 0.01)
+    }
+  ],
+  shock: [
+    0.35,
+    (c, o) => {
+      for (let i = 0; i < 7; i++) hiss(c, o, 'bandpass', 2400 + Math.random() * 3600, 1200, 3, i * 0.035 + Math.random() * 0.02, 0.03, 1.1)
+      osc(c, o, 'sawtooth', 100, 92, 0, 0.26, 0.4)
+    }
+  ],
+  clang: [
+    0.6,
+    (c, o) => {
+      hiss(c, o, 'lowpass', 1800, 200, 1, 0, 0.12, 1)
+      for (const f of [310, 517, 843]) osc(c, o, 'triangle', f, f * 0.97, 0, 0.45, 0.25)
+      osc(c, o, 'sine', 90, 45, 0, 0.16, 0.9)
+    }
+  ],
   splat: [
     0.6,
     (c, o) => {

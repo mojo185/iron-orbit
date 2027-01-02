@@ -42,7 +42,7 @@ const M = R.move,
 const h1 = newHit(),
   h2 = newHit(),
   h3 = newHit()
-export type MoveEv = { jump?: boolean; land?: number; dodge?: boolean; pad?: number; hook?: V3; unhook?: boolean }
+export type MoveEv = { jump?: boolean; land?: number; dodge?: boolean; pad?: number; hook?: V3; unhook?: boolean; crush?: boolean }
 /** pos is het punt tussen de voeten */
 export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, speedMul = 1): MoveEv {
   const ev: MoveEv = {},
@@ -63,8 +63,10 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
       Math.abs(p[2] - (lo[2] + hi[2]) / 2) < (hi[2] - lo[2]) / 2 + H[2] &&
       p[1] < lo[1] &&
       p[1] + P.height > lo[1]
-    )
+    ) {
       p[1] = hi[1] + 0.004
+      ev.crush = true
+    }
   }
   b.dodge = Math.max(0, b.dodge - dt)
   b.coyote = Math.max(0, b.coyote - dt)

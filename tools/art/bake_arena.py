@@ -27,7 +27,7 @@ for kind, p, to, k, c, size, sy, spread in ld['licht']: light(kind, p, to, k, c,
 for q in LV['pads']: p = q['p']; light('AREA', (p[0], p[1] + .3, p[2]), (p[0], p[1] + 5, p[2]), 90, (.6, 1, .8), 1.4)
 # gloeiende vloeistof geeft echt licht
 for z in LV.get('hazards', []):
-    if z['t'] == 'uitbarsting': continue
+    if z['t'] not in ('lava', 'slijm'): continue
     x0, _, z0, x1, y1, z1 = z['b']; me = bpy.data.meshes.new('vl'); y = y1 - .12; me.from_pydata([conv(q) for q in ((x0, y, z0), (x0, y, z1), (x1, y, z1), (x1, y, z0))], [], [(0, 1, 2, 3)]); ob = bpy.data.objects.new('vl', me); C.objects.link(ob); lm_ = bpy.data.materials.new('vl'); lm_.use_nodes = True; nt = lm_.node_tree; nt.nodes.clear(); em_ = nt.nodes.new('ShaderNodeEmission'); ou = nt.nodes.new('ShaderNodeOutputMaterial'); em_.inputs[0].default_value = (1, .36, .07, 1) if z['t'] == 'lava' else (.13, 1, .22, 1); em_.inputs[1].default_value = 5.5 if z['t'] == 'lava' else 2.2; nt.links.new(em_.outputs[0], ou.inputs[0]); me.materials.append(lm_)
 w = bpy.data.worlds.new('w'); S.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (*ld['wereld'], 1)
 S.render.engine = 'CYCLES'; cy = S.cycles; cy.device = 'CPU'; cy.max_bounces = 6; cy.diffuse_bounces = 5; cy.sample_clamp_indirect = 6; cy.use_denoising = False; cy.use_fast_gi = False

@@ -1,6 +1,6 @@
 // Alles wat bovenop het beeld ligt: spelscherm, menu's en scorebord
 import './style.css'
-import { RULES, WEAPONS, type Player, type World } from '../sim/world.ts'
+import { type Harm, RULES, WEAPONS, type Player, type World } from '../sim/world.ts'
 import { MAPS } from '../maps.ts'
 import { SKINS, skinOf } from '../skins.ts'
 import { type PadAct, PAD_DEFAULT, save, settings as S } from '../settings.ts'
@@ -29,6 +29,27 @@ const CROSS = [
   'M0-22L-10-12M0-22L10-12M-19 11L-16-3M-19 11L-5 14M19 11L16-3M19 11L5 14',
   'M-24 0A24 24 0 0 1 0-24M24 0A24 24 0 0 1 0 24M-13 0A13 13 0 0 0 0 13M13 0A13 13 0 0 0 0-13'
 ]
+/** Meldingen als de map zelf iemand uitschakelt: uit zichzelf, of door een ander erin geduwd */
+const DIED: Record<Harm, string> = {
+    lava: ' viel in de lava',
+    slijm: ' viel in het slijm',
+    uitbarsting: ' stond in de uitbarsting',
+    gloed: ' verbrandde aan de oven',
+    straling: ' werd te veel bestraald',
+    ventilator: ' raakte de ventilator',
+    stroom: ' kreeg een stroomstoot',
+    lift: ' kwam onder de lift'
+  },
+  PUSH: Record<Harm, string> = {
+    lava: ' in de lava',
+    slijm: ' in het slijm',
+    uitbarsting: ' in de uitbarsting',
+    gloed: ' tegen de oven',
+    straling: ' tegen een splijtstaaf',
+    ventilator: ' in de ventilator',
+    stroom: ' tegen een kabel',
+    lift: ' onder de lift'
+  }
 const time = (s: number) => {
   s = Math.max(0, Math.ceil(s))
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
@@ -221,7 +242,7 @@ export class Ui {
   net(s: string) {
     this.text('#net', s)
   }
-  feed(W: World, by: Player | undefined, o: Player, w: number, me: number) {
+  feed(W: World, by: Player | undefined, o: Player, w: number, me: number, z?: Harm) {
     const n = (p: Player) => `<b style="color:${p.id === me ? '#fff' : tone(W, p)}">${p.id === me ? 'Jij' : esc(p.name)}</b>`,
       d = document.createElement('div')
     const icon = w >= 0 ? `<i class="wi" style="${mask(w)}"></i>` : ''
@@ -229,8 +250,8 @@ export class Ui {
       w >= 0
         ? (by && by !== o ? n(by) : '') + icon + n(o)
         : by && by !== o
-          ? n(by) + ' duwde ' + n(o) + ' eruit'
-          : n(o) + ' viel uit de arena'
+          ? n(by) + ' duwde ' + n(o) + (z ? PUSH[z] : ' eruit')
+          : n(o) + (z ? DIED[z] : ' viel uit de arena')
     if (o.id === me || by?.id === me) d.className = 'me'
     const f = $('#feed')
     f.append(d)

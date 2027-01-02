@@ -6,8 +6,8 @@ import { Fx, type U, WCOL } from './fx.ts'
 import { GpuTimer } from './pace.ts'
 import { type PilotKit, type PoseIn, Poser, PIECES, limbBones, makeKit } from './pilot.ts'
 import * as S from './shaders.ts'
-import type { Collider, Hazard, LevelData } from '../sim/collide.ts'
-import { FALL, K, type Part, W, WEAPONS } from '../sim/world.ts'
+import { type Collider, type Hazard, type LevelData, LIQUID } from '../sim/collide.ts'
+import { type Harm, FALL, K, type Part, W, WEAPONS } from '../sim/world.ts'
 import type { V3 } from '../sim/math.ts'
 import type { Look } from '../maps.ts'
 export type Quality = 0 | 1 | 2
@@ -432,6 +432,7 @@ export class Stage {
       I: number[] = []
     for (const z of level.hazards ?? []) {
       const [x0, y0, z0, x1, y1, z1] = z.b
+      if (z.t !== 'uitbarsting' && !LIQUID(z)) continue
       if (z.t !== 'uitbarsting') {
         const n = P.length / 3,
           y = y1 - 0.12
@@ -1534,6 +1535,19 @@ export class Stage {
       )
     })
     this.fx.light([p[0], p[1] + 1, p[2]], [c[0] * 5, c[1] * 5, c[2] * 5], 7, 0.35)
+  }
+  /** Vonken of spatten in de kleur van het gevaar waar iemand in staat */
+  scald(at: V3, z: Harm) {
+    const c: V3 =
+      z === 'slijm' || z === 'straling'
+        ? [0.3, 1, 0.35]
+        : z === 'stroom'
+          ? [0.55, 0.8, 1]
+          : z === 'lift' || z === 'ventilator'
+            ? [1, 0.8, 0.5]
+            : [1, 0.5, 0.15]
+    this.fx.sparks(at, [0, 1, 0], c, 12, 5)
+    this.fx.light(at, [c[0] * 2, c[1] * 2, c[2] * 2], 5, 0.15)
   }
   hit(id: number, at: V3, dir: V3, dmg: number) {
     const a = this.actors.get(id)
