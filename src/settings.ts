@@ -17,6 +17,8 @@ export type Settings = {
   volume: number
   music: number
   voice: boolean
+  /** Kreten van de personages als ze geraakt worden */
+  cries: boolean
   /** Uitvoer: 5.1 als het toestel dat kan, gewoon stereo, of rondom op een koptelefoon */
   speakers: 'auto' | 'stereo' | 'kop'
   autofire: boolean
@@ -60,6 +62,7 @@ const D: Settings = {
   volume: 0.8,
   music: 0.35,
   voice: true,
+  cries: true,
   speakers: 'auto',
   autofire: false,
   assist: true,

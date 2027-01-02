@@ -613,6 +613,9 @@ class Game {
         }
         break
       case 'hurt': {
+        const hit = w.get(e.p)
+        if (hit?.alive)
+          this.cry(hit, e.dmg >= 30 || (e.part === 'head' && e.dmg >= 15) || hit.health < 30 ? 'pijn' : 'au', e.p === me, !!e.z)
         if (seen && e.p !== me) {
           if (e.z) st.scald(e.at, e.z)
           else st.hit(e.p, e.at, e.dir, e.dmg)
@@ -624,7 +627,7 @@ class Game {
         }
         if (e.p === me) {
           st.hurt = Math.min(1, st.hurt + Math.min(0.25, e.dmg / 50) + e.dmg / 70)
-          a.play('hurt', e.z ? 0.55 : 0.8)
+          a.play('hurt', e.z ? 0.55 : 0.7)
           if (e.z) a.play(e.z === 'stroom' ? 'shock' : e.z === 'lift' || e.z === 'ventilator' ? 'clang' : 'sear', 0.9)
           // laag houden: vlak voor de ogen worden vonken grote vlekken
           if (e.z) st.scald([e.at[0], w.get(me)!.body.pos[1] + 0.25, e.at[2]], e.z)
@@ -638,6 +641,8 @@ class Game {
           k = w.get(e.by)
         if (!o) break
         st.hooks.delete(e.p)
+        // wie uiteenspat of zijn hoofd kwijt is, kan niet meer roepen
+        if (!e.gib && !e.parts.includes('head')) this.cry(o, e.w === -1 && !e.z ? 'val' : 'dood', e.p === me)
         if (seen) {
           st.kill(e.p, e.gib, e.parts, e.dir, e.w, e.w)
           if (e.w >= 0 && S.gore !== 'uit') {
@@ -975,7 +980,34 @@ class Game {
       me && me.charge > 0 ? 1 : 0
     )
     st.update(dt, L, self, eye, yaw, pitch, this.demo ? 0 : this.roll, items, fov)
+    this.breathe(dt)
     this.audio.frame(eye, yaw, dt ? this.flyers() : [])
+  }
+  /** Wanneer elk personage weer mag roepen; zo ratelt het niet bij een snel wapen */
+  private cryT = new Map<number, number>()
+  private breathT = 0
+  cry(p: Player, k: 'au' | 'pijn' | 'dood' | 'val', mine: boolean, slow = false) {
+    const t = performance.now(),
+      last = k === 'dood' || k === 'val',
+      free = this.cryT.get(p.id) ?? 0
+    if (!S.cries || (!last && t < free)) return
+    // gewone kreten niet bij elke treffer, doodskreten altijd; schade van de map komt tot vijf keer per seconde
+    this.cryT.set(p.id, t + (last ? 1200 : slow ? 1000 : k === 'pijn' ? 650 : 480) + Math.random() * 350)
+    const [v, rate] = skinOf(p.skin).v,
+      vol = (last ? 1 : k === 'pijn' ? 0.85 : 0.65) * (this.demo ? 0.3 : 1)
+    this.audio.play(v + k, mine ? vol * 0.8 : vol, mine ? undefined : centerOf(p), rate)
+  }
+  /** Zware adem bij weinig leven */
+  breathe(dt: number) {
+    const p = this.me
+    if (!S.cries || this.demo || this.paused || !p?.alive || p.health > 30) {
+      this.breathT = 0.9
+      return
+    }
+    this.breathT -= dt
+    if (this.breathT > 0) return
+    this.breathT = 1.7 + p.health / 40
+    this.audio.play('adem', 1 - p.health / 60, undefined, skinOf(p.skin).v[1])
   }
   /** Wat er door de lucht vliegt of ligt te zoemen, met het geluid dat erbij hoort */
   flyers(): Flyer[] {

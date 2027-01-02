@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { SKINS } from '../src/skins.ts'
 import { SPEAKERS, doppler, pan } from '../src/audio/pan.ts'
 const near = (a: number, b: number, m = '') => assert.ok(Math.abs(a - b) < 1e-6, `${m} ${a} ${b}`)
 test('geluid precies bij een luidspreker komt alleen daaruit', () => {
@@ -34,6 +35,7 @@ test('elk geluid dat het spel afspeelt bestaat', () => {
     used = [...main.matchAll(/(?:a|audio)\.play\('(\w+)'/g)].map(m => m[1])
   used.push('orb', 'disc', 'fieldshot', 'wave', 'ric', 'clunk', 'field', 'stick', 'hole', 'arm', 'implode', 'orbhit', 'boomS', 'boom')
   used.push('plasma', 'saw', 'jet', 'idle', 'burn', 'tumble')
+  for (const s of SKINS) for (const k of ['au', 'pijn', 'dood', 'val']) used.push(s.v[0] + k)
   for (const w of rules.weapons) used.push(w.id)
   for (const k of used) assert.ok(have.has(k), k)
   const [at, len] = Object.values(idx).at(-1) as number[]
