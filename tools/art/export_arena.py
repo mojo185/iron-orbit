@@ -11,6 +11,7 @@ for name in ('arena', 'crane'):
     for p in me.polygons: face[p.loop_start:p.loop_start + p.loop_total] = p.index
     lay = np.empty(len(me.polygons), 'i4'); me.attributes['lay'].data.foreach_get('value', lay)
     emi = np.empty(len(me.polygons) * 4, 'f4'); me.attributes['emi'].data.foreach_get('color', emi); emi = emi.reshape(-1, 4)
+    if MAP == 'hollow': emi[(emi[:, 1] > .95) & (emi[:, 0] < .5), :3] *= .78  # de staven vullen veel beeld: in het spel iets zachter
     print(name, 'lagen', np.unique(lay), 'gloed', np.unique(emi.round(2), axis=0)[:12].tolist())
     a = me.attributes.new('_LAY', 'FLOAT', 'CORNER'); a.data.foreach_set('value', lay[face].astype('f4'))
     a = me.attributes.new('_EMI', 'FLOAT_COLOR', 'CORNER'); a.data.foreach_set('color', emi[face].ravel())

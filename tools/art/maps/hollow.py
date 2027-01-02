@@ -30,7 +30,7 @@ for k in range(8):
     for t, y, f in ((.28, 3.0, 0), (.72, 8.8, 1 if k == 1 else 0), (.5, 11.2, 2 if k in (3, 6) else 0)):
         if k % 4 == 0 and y < 9: y = 7.6 if y < 5 else 12
         p = A_.lerp(B_, t) - ou * .16 + V((0, y, 0)); e = 'red' + (f'~{f}' if f else ''); beam(p - u * .55, p + u * .55, .26, .5, 'dark', up=V((0, 1, 0))); beam(p - u * .45 - ou * .12, p + u * .45 - ou * .12, .05, .22, 'dark', em=e); [beam(p + u * w - V((0, .26, 0)) - ou * .2, p + u * w + V((0, .26, 0)) - ou * .2, .03, .03, 'steel') for w in (-.3, 0, .3)]
-        c = p - ou * 2.6 - V((0, 1.9, 0)); cone(tuple(p - ou * .18), tuple(u * .45), (0, .12, 0), tuple(c), tuple(u * 1.5), (0, 1.1, 0), (1, .09, .04), 1.5, f); licht('AREA', tuple(p - ou * .3), tuple(p - ou * 3 - V((0, 1.6, 0))), 700 if f else 1100, rood, .9, .3)
+        c = p - ou * 2.6 - V((0, 1.9, 0)); cone(tuple(p - ou * .18), tuple(u * .45), (0, .12, 0), tuple(c), tuple(u * 1.5), (0, 1.1, 0), (1, .09, .04), 1.5, f); licht('AREA', tuple(p - ou * .3), tuple(p - ou * 3 - V((0, 1.6, 0))), 420 if f else 650, rood, .9, .3)
 # ---------- splijtstaven: gloeiende buizen in donkere klemmen
 for k in range(8):
     x, z = hoek(0, 0, 4.35, k, 8); tube((x, 0, z), (x, 13.4, z), .2, 'dark', 9, caps=False); tube((x, 0, z), (x, .5, z), .55, 'steel', 10, .42); tube((x, 12.9, z), (x, 16, z), .42, 'steel', 10, .55, caps=False)
@@ -38,7 +38,7 @@ for k in range(8):
         r = W9.random(); dood = r < .10; tube((x, y0, z), (x, y1, z), .30, 'dark', 9, em=None if dood else 'tox' + ('~3' if r < .2 else '')); tube((x, y0 - .2, z), (x, y0 + .02, z), .42, 'dark', 9); tube((x, y1 - .02, z), (x, y1 + .18, z), .42, 'dark', 9)
         for a in (0, 2.1, 4.2): beam((x + math.cos(a) * .36, y0, z + math.sin(a) * .36), (x + math.cos(a) * .36, y1, z + math.sin(a) * .36), .05, .05, 'steel')
     o = V((x, 0, z)).normalized()
-    for y, w in ((2.4, 210), (7, 210), (11, 230)): licht('AREA', (x + o.x * .5, y, z + o.z * .5), (x * 3, y - .8, z * 3), w, groen, .7, 2.6)
+    for y, w in ((2.4, 320), (7, 320), (11, 330)): licht('AREA', (x + o.x * .5, y, z + o.z * .5), (x * 3, y - .8, z * 3), w, groen, .7, 2.6)
     for y, w in ((3, 130), (9, 130)): licht('AREA', (x - o.x * .5, y, z - o.z * .5), (0, y, 0), w, groen, .5, 2.6)
 for y in (4.45, 9.05, 13.1): # ringen die de staven bij elkaar houden
     for k in range(8): a, b = hoek(0, 0, 4.35, k - 1, 8), hoek(0, 0, 4.35, k, 8); beam((a[0], y, a[1]), (b[0], y, b[1]), .3, .22, 'haz' if y == 13.1 else 'steel')

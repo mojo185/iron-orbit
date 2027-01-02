@@ -48,3 +48,17 @@ self.addEventListener('fetch', e => {
     })
   )
 })
+// Rustig op de achtergrond: de andere maps een voor een ophalen, zodat ze ook zonder internet werken
+self.addEventListener('message', e => {
+  if (e.data !== 'maps') return
+  e.waitUntil(
+    (async () => {
+      const c = await caches.open(CACHE)
+      for (const f of Object.keys(FILES).filter(f => later(f) && f.startsWith('a/') && !f.startsWith('a/skins/')))
+        if (!(await c.match(key(f)))) {
+          const r = await fetch(root + f, { cache: 'no-cache' })
+          if (r.ok) await c.put(key(f), r)
+        }
+    })().catch(() => {})
+  )
+})

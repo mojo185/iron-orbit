@@ -1,6 +1,6 @@
 # IRON ORBIT
 
-Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: arena Drydock 9, negen wapens, iedereen tegen iedereen of team deathmatch, twintig skins, bots en online spelen met een code.
+Snelle arena-shooter in de browser, in de geest van Quake III en Unreal Tournament. Eerste speelbare versie: vier maps (Drydock 9, Skyhook, Furnace Row en Hollow Core), negen wapens, iedereen tegen iedereen of team deathmatch, twintig skins, bots en online spelen met een code.
 
 **Spelen:** https://mojo185.github.io/iron-orbit/
 
@@ -54,11 +54,12 @@ Elke push naar `main` wordt getest en op GitHub Pages gezet.
 
 ## Opbouw
 
-- `src/sim/`: het spel zelf, zonder beeld, geluid of netwerk. Vaste stap van 60 per seconde. Alle getallen staan in `rules.json`, de arena in `level/drydock9.json`. Dit deel en die twee bestanden zijn bedoeld om later mee te nemen naar een andere engine, zoals Unreal.
+- `src/sim/`: het spel zelf, zonder beeld, geluid of netwerk. Vaste stap van 60 per seconde. Alle getallen staan in `rules.json`, elke map in `level/<naam>.json` (gemaakt door `tools/level.ts`). Dit deel en die bestanden zijn bedoeld om later mee te nemen naar een andere engine, zoals Unreal.
 - `src/net/`: online spelen. Eén speler is de host en rekent alles uit; gasten voorspellen hun eigen beweging en krijgen 30 keer per seconde een compacte stand. Spelers vinden elkaar via openbare Nostr-relays, daarna loopt het verkeer rechtstreeks over WebRTC.
 - `src/render/`: Three.js met eigen shaders.
 - `src/input/`, `src/audio/`, `src/ui/`: besturing, geluid (wordt op het toestel berekend) en schermen.
 - `tools/`: maakt de arena en de spelbestanden. `tools/art/` draait in Blender en heeft de bronmodellen nodig die niet in deze repository staan. `tools/skins/` maakt een skin uit een tekening met voor-, zij- en achteraanzicht, in deze volgorde: `up`, `mask`, `recon`, `tex`, `rig`, `fin`, `pack.sh`, `tools/pack-models.ts`. In de alfa van de kleurtextuur betekent ongeveer 0,5 lak die de teamkleur krijgt en vanaf 0,8 licht.
+  - Een map maken: vorm in `tools/level.ts`, aankleding in `tools/art/maps/<naam>.py`, daarna `arena.py`, `bake_arena.py` (probe, env, lm, dir), `pack.py`, `export_arena.py` en `tools/pack-models.ts`, en tot slot een regel in `src/maps.ts`.
 
 ## Techniek
 

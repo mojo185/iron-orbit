@@ -1010,4 +1010,8 @@ g.start().catch(e => {
 if ('serviceWorker' in navigator && import.meta.env.PROD)
   addEventListener('load', () => {
     setTimeout(() => navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').catch(() => {}), 1500)
+    // niet bij databesparing of een mobiele verbinding: dan komt een map pas binnen als je hem kiest
+    const net = (navigator as { connection?: { saveData?: boolean; type?: string } }).connection
+    if (!net?.saveData && net?.type !== 'cellular')
+      setTimeout(() => navigator.serviceWorker.ready.then(r => r.active?.postMessage('maps')).catch(() => {}), 20000)
   })
