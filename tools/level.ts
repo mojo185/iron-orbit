@@ -192,10 +192,62 @@ maak({
   ]
 })
 
-// ================ Skyhook: drie platforms rond een ruimtelift, lage zwaartekracht, vallen is uit
-box(-7, -1, 1.8, 7, 0, 7, 'deck')
-box(-7, -1, -9, 7, 0, -1.8, 'deck')
-two(-7, -1, -1.8, -1.8, 0, 1.8, 'deck')
+// ================ Skyhook: eilanden rond een ruimtelift, lage zwaartekracht, vallen is uit
+// Langs elke rand staat een leuning; alleen waar je naar een ander platform springt zit een opening
+const leuning = (x0: number, z0: number, x1: number, z1: number, y: number) => {
+  const l = Math.hypot(x1 - x0, z1 - z0),
+    nx = ((z1 - z0) / l) * 0.06,
+    nz = (-(x1 - x0) / l) * 0.06
+  prism(
+    [
+      [x0 - nx, z0 - nz],
+      [x0 + nx, z0 + nz],
+      [x1 + nx, z1 + nz],
+      [x1 - nx, z1 - nz]
+    ],
+    y,
+    y + 1.05,
+    'rail',
+    { clip: true }
+  )
+}
+/** Achthoekig eiland; dicht = randen met een leuning, open = randen met een sprongopening in het midden */
+const eiland = (x: number, z: number, r: number, y: number, dicht: number[], open: number[] = []) => {
+  prism(poly(x, z, r, 8), y - 1, y, 'deck')
+  for (const k of dicht) rail(x, z, r, k, 8, y, 0.01, 0.99)
+  for (const k of open) {
+    rail(x, z, r, k, 8, y, 0.01, 0.27)
+    rail(x, z, r, k, 8, y, 0.73, 0.99)
+  }
+}
+// bodem van de liftschacht: wie erin stapt terwijl de lift boven is, valt niet de ruimte in
+box(-1.8, -1, -1.8, 1.8, -0.35, 1.8, 'dark')
+// voet van de toren, met vleugels die je opvangen als je van een brug valt
+box(-9, -1, 1.8, 9, 0, 7, 'deck')
+box(-9, -1, -12, 9, 0, -1.8, 'deck')
+two(-9, -1, -1.8, -1.8, 0, 1.8, 'deck')
+two(-17, -1, -7, -9, 0, 5, 'deck')
+for (const s of [-1, 1])
+  prism(
+    [
+      [5.385 * s, 7],
+      [9 * s, 7],
+      [9 * s, 10.615]
+    ],
+    -1,
+    0,
+    'deck'
+  )
+for (const s of [-1, 1]) {
+  leuning(9 * s, 5, 9 * s, 10.4, 0)
+  leuning(9 * s, -12, 9 * s, -7, 0)
+  leuning(2.6 * s, -11.94, 9 * s, -11.94, 0)
+  leuning(16.94 * s, -7, 16.94 * s, 5, 0)
+}
+leuning(-17, 4.94, -9, 4.94, 0)
+leuning(9, 4.94, 17, 4.94, 0)
+leuning(-17, -6.94, -9, -6.94, 0)
+leuning(9, -6.94, 17, -6.94, 0)
 // liftschacht: vier poten met een ring op 5 en 9,5 m
 for (const x of [-4.6, 4.6]) for (const z of [-4.6, 4.6]) box(x - 0.4, -14, z - 0.4, x + 0.4, 34, z + 0.4, 'steel')
 for (const [y, r] of [
@@ -208,75 +260,139 @@ for (const [y, r] of [
 }
 ramp(-6, 0, -9, 6, 5, -6.6, '-x', 'deck')
 box(-9, 4.5, -9, -6, 5, -1, 'deck')
-box(-11.6, 4.5, -4, -5.5, 5, -1, 'deck')
-box(3.9, 9, -3.6, 11.6, 9.5, -0.8, 'deck')
-// platforms
-prism(poly(0, 17, 10, 8), -1, 0, 'deck')
-prism(poly(-18, -6, 7, 8), 4, 5, 'deck')
-prism(poly(18, -6, 7, 8), 8.5, 9.5, 'deck')
-box(-5.5, 6, -27.5, 5.5, 7, -21, 'hull')
-for (const k of [0, 1, 3, 4]) rail(0, 17, 10, k, 8, 0)
-for (const k of [3, 4, 6]) rail(-18, -6, 7, k, 8, 5)
-for (const k of [0, 1, 6]) rail(18, -6, 7, k, 8, 9.5)
+// bruggen naar de twee grote platforms
+box(-16.4, 4.5, -5, -5.5, 5, -1, 'deck')
+box(3.9, 9, -4.2, 17.4, 9.5, -0.6, 'deck')
+leuning(-16, -1.06, -5.7, -1.06, 5)
+leuning(-16, -4.94, -9, -4.94, 5)
+leuning(5.3, -0.66, 17, -0.66, 9.5)
+leuning(5.3, -4.14, 17, -4.14, 9.5)
+// eilanden: hoofddek, vrachtdek, west, oost, twee buitenposten en het kraaiennest
+eiland(0, 20, 13, 0, [0, 1, 2, 3], [4])
+rail(0, 20, 13, 7, 8, 0, 0.5, 0.99)
+rail(0, 20, 13, 5, 8, 0, 0.01, 0.5)
+eiland(0, -29, 12, 0, [0, 1, 3, 4, 5, 6, 7], [2])
+eiland(-26, -5, 10, 5, [1, 3, 4, 5, 6], [2, 7])
+eiland(27, -4, 10, 9.5, [0, 1, 3, 6, 7], [2, 5])
+eiland(-27, 17, 8, 0, [1, 2, 3, 4, 5, 6, 7], [0])
+eiland(27, 20, 8, 5, [0, 1, 2, 3, 5, 6, 7], [4])
+eiland(-20, 33, 5, 9.5, [1, 2, 3, 4, 5], [0, 7])
+// springstenen: twee bij het wrak dat boven het vrachtdek hangt, twee als hoge route achter het hoofddek.
+// Een sprong op volle snelheid is ongeveer 12 m ver, dus hun midden ligt zo ver van de rand waar je afzet
+for (const [x, z, y] of [
+  [-19, -24.5, 5],
+  [19, -27, 5],
+  [-3.4, 31.5, 9.5],
+  [10.8, 31.5, 9.5]
+])
+  prism(poly(x, z, 3.4, 8), y - 0.7, y, 'deck')
+box(-7, 4, -33, 7, 5, -23, 'hull')
 // dekking
-box(-6.6, 0, 12.4, -2.8, 2.3, 14.8, 'green')
-box(-2.6, 0, 13.4, -1.2, 1.3, 14.9, 'green')
-box(3.4, 0, 20.6, 5, 1.5, 22.2, 'steel')
-box(5.1, 0, 19.9, 6.3, 1.1, 21.2, 'yellow')
-box(-1.2, 0, 25, 1.2, 1.2, 26, 'conc')
-box(-21.4, 5, -4.2, -19.6, 6.5, -2.4, 'hullred')
-box(-17, 5, -11.6, -15.2, 6.4, -10, 'steel')
-box(19.4, 9.5, -9.4, 21.4, 10.9, -7.6, 'green')
-box(14.4, 9.5, -2.6, 16, 10.8, -1.2, 'steel')
-box(2.6, 7, -23.6, 4.6, 8.5, -22, 'hullred')
+box(-7.6, 0, 14.4, -3.8, 2.3, 16.8, 'green')
+box(-3.6, 0, 15.4, -2.2, 1.3, 16.9, 'green')
+box(4.4, 0, 24.6, 6, 1.5, 26.2, 'steel')
+box(6.1, 0, 23.9, 7.3, 1.1, 25.2, 'yellow')
+box(-1.6, 0, 30.4, 1.6, 1.3, 31.4, 'conc')
+box(6.2, 0, 14.6, 8.6, 1.4, 16, 'hullred')
+box(-9.4, 0, 25, -7.8, 1.4, 27.4, 'steel')
+box(-8.4, 0, -36.4, -4.6, 2.4, -34, 'green')
+box(4.4, 0, -24, 6.4, 1.4, -22, 'steel')
+box(-6.4, 0, -25, -4.6, 1.4, -23, 'yellow')
+box(5, 0, -35.8, 8.6, 1.5, -34.4, 'conc')
+box(-29.6, 5, -3, -27.6, 6.5, -0.6, 'hullred')
+box(-25, 5, -12.4, -23, 6.4, -10.6, 'steel')
+box(-33.6, 5, -6.4, -32, 6.3, -3.6, 'green')
+box(28.6, 9.5, -10.4, 31, 10.9, -8.4, 'green')
+box(22.6, 9.5, 0.6, 24.4, 10.8, 2.4, 'steel')
+box(31.4, 9.5, -1, 33, 11.5, 2.4, 'hull')
+box(-31, 0, 20, -28.8, 1.5, 21.6, 'hullred')
+box(-25.4, 0, 12, -23.6, 1.3, 13.6, 'steel')
+box(28.6, 5, 22.6, 30.8, 6.5, 24.4, 'green')
+box(24, 5, 15, 25.6, 6.3, 16.6, 'yellow')
+box(3.6, 5, -26.4, 5.6, 6.5, -24.8, 'hullred')
 box(5.2, 0, 4.6, 6.6, 1.4, 6, 'steel')
+box(-15, 0, 2.4, -13, 1.5, 4, 'green')
+box(13, 0, -6, 15.2, 1.5, -4.4, 'yellow')
 maak({
   id: 'skyhook',
   name: 'Skyhook',
   killY: -14,
-  gravity: 11,
+  gravity: 13,
   void: true,
-  nav: [-26, 26, -28, 28, 16],
+  nav: [-37.5, 37.5, -42, 39, 16],
   crane: { box: [-1.7, -0.3, -1.7, 1.7, 0, 1.7], axis: 'y', x0: 0, x1: 9.5, wait: 5, move: 4 },
   pads: [
-    { p: [-6.5, 0, 19], to: [-18, 5, -4], apex: 11 },
-    { p: [7, 0, 16], to: [17, 9.5, -5], apex: 14 },
-    { p: [-20, 5, -10.5], to: [-2, 7, -24], apex: 12 },
-    { p: [0.5, 7, -26], to: [16, 9.5, -8], apex: 14 },
-    { p: [21.5, 9.5, -3], to: [3, 0, 17], apex: 12 }
+    { p: [-4, 0, 28], to: [-19, 9.5, 32.5], apex: 14 },
+    { p: [10.4, 0, 20], to: [26, 5, 20], apex: 10 },
+    { p: [-32, 0, 16], to: [-29, 5, -6], apex: 11 },
+    { p: [32, 5, 18], to: [29, 9.5, -4], apex: 14 },
+    { p: [-10, 0, -33], to: [-31, 5, -6], apex: 12 },
+    { p: [10, 0, -33], to: [31, 9.5, -5.5], apex: 15 },
+    { p: [0, 5, -31.4], to: [22, 9.5, -5], apex: 14 }
+  ],
+  jumps: [
+    { p: [-10.5, 0, 19.5], to: [-22.5, 0, 17.3], back: true },
+    { p: [0, 0, -9.7], to: [0, 0, -20], back: true },
+    { p: [-19, 5, -8.8], to: [-19, 5, -24.5], back: true },
+    { p: [-19, 5, -24.5], to: [-4.5, 5, -26.5], back: true },
+    { p: [4, 5, -27], to: [19, 5, -27], back: true },
+    { p: [20, 9.5, -8], to: [19, 5, -27] },
+    { p: [-17.6, 9.5, 33], to: [-3.4, 9.5, 31.5], back: true },
+    { p: [-3.4, 9.5, 31.5], to: [10.8, 9.5, 31.5], back: true },
+    { p: [10.8, 9.5, 31.5], to: [26, 5, 20.7] },
+    { p: [-26, 5, 2], to: [-27, 0, 13] },
+    { p: [27, 9.5, 3], to: [27, 5, 16] },
+    { p: [22, 5, 20], to: [9, 0, 21] },
+    { p: [-16.5, 9.5, 29.5], to: [-7, 0, 22] }
   ],
   items: [
-    ['shard', 0, 0, 18],
-    ['cascade', -2, 0, 23.5],
-    ['geode', 5.6, 0, -4],
-    ['payload', -5.8, 0, 3.4],
-    ['comet', -16, 5, -6.5],
+    ['shard', 0, 0, 21],
+    ['cascade', -2, 0, 26.5],
+    ['cascade', 13, 0, 1.5],
+    ['cascade', 27, 9.5, -7.5],
+    ['geode', 7, 0, -4],
+    ['geode', -24, 0, 18],
+    ['payload', -13, 0, -2],
+    ['payload', 29.5, 5, 20],
+    ['comet', -23, 5, -4],
+    ['comet', 3, 0, -31],
     ['tether', -7.5, 5, -7],
-    ['longwave', 18, 9.5, -11.3],
-    ['cascade', 10, 9.5, -2.2],
-    ['singularity', -3.4, 7, -22.6],
-    ['mega', -22.8, 5, -7.5],
+    ['shard', -2, 0, -25],
+    ['longwave', -21, 9.5, 34.5],
+    ['longwave', 31, 9.5, -6],
+    ['singularity', 0, 5, -27],
+    ['mega', -30.5, 5, -9],
     ['bigarmor', -2.8, 9.5, 2.8],
-    ['armor', 22.6, 9.5, -6.5],
-    ['armor', 0, 0, 9],
-    ['health', -8, 0, 15.5],
-    ['health', 8, 0, 21],
-    ['health', 0, 0, -5],
-    ['health', -18, 5, -0.6],
-    ['health', 14, 9.5, -7.5],
-    ['health', 3.6, 5, 3.4]
+    ['armor', 32, 9.5, -3.4],
+    ['armor', 0, 0, 10.5],
+    ['armor', 0, 0, -33.6],
+    ['health', -9, 0, 17],
+    ['health', 9, 0, 26],
+    ['health', 3, 0, -10.6],
+    ['health', -30.5, 0, 13],
+    ['health', -27, 5, 2.6],
+    ['health', 24.5, 9.5, -9],
+    ['health', 25, 5, 24],
+    ['health', 3.6, 5, 3.4],
+    ['health', -7, 0, -31.5],
+    ['health', 19, 5, -27],
+    ['armor', 10.8, 9.5, 31.5]
   ],
   spawns: [
-    [-5, 0, 22, -0.7],
-    [1, 0, 21, 0],
-    [8, 0, 18.5, 0.9],
-    [-4.4, 0, 10, 0],
-    [5.6, 0, -1, 1.57],
-    [-5.6, 0, -4, -1.57],
-    [-21, 5, -8, -1.2],
-    [-14, 5, -3.5, -1.57],
-    [18, 9.5, -3, 1],
-    [15.5, 9.5, -9.5, 1.57],
+    [-5, 0, 29, -0.7],
+    [2, 0, 24, 0],
+    [9.5, 0, 17.5, 0.9],
+    [-6.4, 0, 9, 0],
+    [7.6, 0, 2, 1.57],
+    [-7, 0, -4, -1.57],
+    [-31, 5, -4, -1.57],
+    [-20, 5, -2, -1.57],
+    [24, 9.5, -2, 1.57],
+    [30, 9.5, 2.6, 0.8],
+    [-27, 0, 18.6, -1.57],
+    [27, 5, 18, 0.8],
+    [-2, 0, -36.4, 3.14],
+    [7, 0, -28, 2.4],
     [3, 5, -3, 1.57]
   ]
 })

@@ -134,11 +134,49 @@ test('Skyhook: lage zwaartekracht, lift brengt je naar boven, vallen is uit', ()
     move(b, cmd(), c, 1 / 60)
   }
   assert.ok(Math.abs(b.pos[1] - 9.5) < 0.1, 'hoogte ' + b.pos)
+  // onder de zakkende lift: niet vast en niet de ruimte in
+  const q = newBody()
+  q.pos = [0.5, -0.35, 0.3]
+  for (t = 8; t < 24; t += 1 / 60) {
+    c.setTime(t)
+    move(q, cmd(), c, 1 / 60)
+    if (t > 17.5 && t < 18.2) assert.ok(q.pos[1] > -0.4, 'onder de lift ' + q.pos)
+  }
+  assert.ok(q.pos[1] > -0.1 && fits([q.pos[0], q.pos[1] + 0.05, q.pos[2]], c), 'na de lift ' + q.pos)
   const w = new World(map('skyhook'), 1),
     p = w.addPlayer('a', 0)
   p.body.pos = [0, -3, 40]
   for (let i = 0; i < 120; i++) w.step()
   assert.ok(!p.alive && p.score === -1)
+})
+test('Skyhook: elke sprong is te halen door alleen rechtdoor te lopen en bij de rand te springen', () => {
+  const M = map('skyhook'),
+    c = new Collider(M),
+    bad: string[] = []
+  for (const j of M.jumps!)
+    for (const [p, q] of j.back
+      ? [
+          [j.p, j.to],
+          [j.to, j.p]
+        ]
+      : [[j.p, j.to]]) {
+      const b = newBody(),
+        yaw = Math.atan2(-(q[0] - p[0]), -(q[2] - p[2]))
+      b.pos = [p[0], p[1] + 0.05, p[2]]
+      let air = false
+      for (let i = 0; i < 300; i++) {
+        const k = { ...cmd(), yaw, mz: -1 },
+          rand = c.ray([b.pos[0] - Math.sin(yaw) * 0.7, b.pos[1] + 0.6, b.pos[2] - Math.cos(yaw) * 0.7], [0, -2.2, 0]).t >= 1
+        if (b.ground && rand && !air) {
+          k.btn = BTN.jump
+          air = true
+        }
+        move(b, k, c, 1 / 60)
+        if (air && b.ground) break
+      }
+      if (!air || !b.ground || Math.abs(b.pos[1] - q[1]) > 0.6) bad.push(p + ' naar ' + q + ' eindigt op ' + b.pos.map(v => v.toFixed(1)))
+    }
+  assert.deepEqual(bad, [])
 })
 test('Furnace Row: lava brandt, uitbarsting waarschuwt 3 s en is dan dodelijk', () => {
   const w = new World(map('furnace'), 1),

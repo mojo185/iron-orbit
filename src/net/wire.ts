@@ -2,7 +2,7 @@
 import type { Cmd, Body } from '../sim/move.ts'
 import { WEAPONS, type World, type Player } from '../sim/world.ts'
 /** Ophogen als berichten veranderen; oude en nieuwe versies kunnen niet samen spelen */
-export const VERSION = 4
+export const VERSION = 5
 export type SnapP = {
   id: number
   alive: boolean

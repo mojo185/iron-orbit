@@ -54,6 +54,18 @@ export function move(b: Body, c: Cmd, col: Collider, dt: number, hooks = false, 
     const h = col.sweep([b.pos[0], b.pos[1] + H[1] + (a ? 0.05 + Math.max(0, d) : 0.02), b.pos[2]], a ? [0, d, 0] : [d, 0, 0], H, h1)
     b.pos[a] += a && d > 0 ? d * h.t + 0.004 : d * h.t
   }
+  if (col.craneUp && col.craneV < 0 && b.ground && !b.onCrane) {
+    // staat iemand onder een zakkende lift, dan komt die er bovenop in plaats van erin
+    const { lo, hi } = col.crane,
+      p = b.pos
+    if (
+      Math.abs(p[0] - (lo[0] + hi[0]) / 2) < (hi[0] - lo[0]) / 2 + H[0] &&
+      Math.abs(p[2] - (lo[2] + hi[2]) / 2) < (hi[2] - lo[2]) / 2 + H[2] &&
+      p[1] < lo[1] &&
+      p[1] + P.height > lo[1]
+    )
+      p[1] = hi[1] + 0.004
+  }
   b.dodge = Math.max(0, b.dodge - dt)
   b.coyote = Math.max(0, b.coyote - dt)
   b.padT = Math.max(0, b.padT - dt)

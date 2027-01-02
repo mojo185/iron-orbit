@@ -21,6 +21,8 @@ export type LevelData = {
   /** Blaaskoker: tilt spelers in b op met snelheid v; exits zijn plekken waar je eruit kunt stappen */
   winds?: { b: number[]; v: number; exits: number[][] }[]
   pads: { p: number[]; to: number[]; apex: number }[]
+  /** Sprongen over een gat, voor de bots; back: ook andersom */
+  jumps?: { p: number[]; to: number[]; back?: boolean }[]
   items: { t: string; p: number[] }[]
   spawns: number[][]
 }

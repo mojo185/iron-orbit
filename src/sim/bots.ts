@@ -4,7 +4,7 @@ import { type V3, clamp, dist, norm, sub, mad, wrap, yawOf, pitchOf, Rng } from 
 import { Collider, newHit } from './collide.ts'
 import { BTN, type Cmd, HULL, fits } from './move.ts'
 import { World, type Player, eyeOf, centerOf, FALL, K, PROJ, W as ID, WEAPONS } from './world.ts'
-type Link = { to: number; c: number; k: 0 | 1 | 2 | 3 | 4 } // lopen, springen, vallen, springplaat, blaaskoker
+type Link = { to: number; c: number; k: 0 | 1 | 2 | 3 | 4 | 5 } // lopen, springen, vallen, springplaat, blaaskoker, sprong over een gat
 export class Nav {
   n: V3[] = []
   links: Link[][] = []
@@ -77,6 +77,14 @@ export class Nav {
       const a = this.near(q.p as V3),
         b = this.near(q.to as V3)
       if (a >= 0 && b >= 0) this.links[a].push({ to: b, c: 9, k: 3 })
+    }
+    for (const q of col.data.jumps ?? []) {
+      const a = this.near(q.p as V3),
+        b = this.near(q.to as V3)
+      if (a < 0 || b < 0) continue
+      const c = 4 + dist(q.p as V3, q.to as V3)
+      this.links[a].push({ to: b, c, k: 5 })
+      if (q.back) this.links[b].push({ to: a, c, k: 5 })
     }
     for (const w of col.data.winds ?? []) {
       const a = this.near([(w.b[0] + w.b[3]) / 2, w.b[1], (w.b[2] + w.b[5]) / 2])
@@ -207,6 +215,7 @@ type Brain = {
   visible: boolean
   lookT: number
   lookYaw: number
+  fly: V3 | null
 }
 export class Bots {
   nav: Nav
@@ -253,7 +262,8 @@ export class Bots {
           next: 0,
           visible: false,
           lookT: 0,
-          lookYaw: 0
+          lookYaw: 0,
+          fly: null
         })
       )
     if (!p.alive) {
@@ -300,7 +310,7 @@ export class Bots {
     while (link) {
       wp = this.nav.n[link.to]
       const d = Math.hypot(wp[0] - pos[0], wp[2] - pos[2])
-      if (d < (link.k === 3 ? 2 : 0.8) && Math.abs(wp[1] - pos[1]) < 1.6) {
+      if (d < (link.k === 5 ? 3 : link.k === 3 ? 2 : 0.8) && Math.abs(wp[1] - pos[1]) < 1.6 && (link.k !== 5 || p.body.ground)) {
         b.path.shift()
         link = b.path[0]
         if (!link) wp = null
@@ -330,6 +340,14 @@ export class Bots {
         }
       }
       if (link.k === 1 && d < 1.9 && p.body.ground) btn |= BTN.jump
+      if (link.k === 5) {
+        if (p.body.ground) {
+          // aanloop tot de rand, dan springen
+          if (!this.floor(pos, mx * 0.7, mz * 0.7)) btn |= BTN.jump
+        } else {
+          ;[mx, mz] = this.land(p, wp)
+        }
+      }
       if (!p.body.ground && p.body.vel[1] > 9) {
         mx *= 0.1
         mz *= 0.1
@@ -373,7 +391,7 @@ export class Bots {
     // vechten: opzij bewegen en op eigen afstand blijven, zolang er vloer is
     const wantItem = b.goal >= 0 && (p.health < 45 || b.path.length < 5),
       fight = b.visible && t && b.seenT > L.react * 0.6
-    if (fight && t && !wantItem) {
+    if (fight && t && !wantItem && link?.k !== 5) {
       const d = sub(t.body.pos, pos),
         l = Math.hypot(d[0], d[2]) || 1,
         fx = d[0] / l,
@@ -410,8 +428,15 @@ export class Bots {
         }
       }
     }
+    // door een springplaat weggeschoten: de vlucht afmaken, ook als dat niet de bedoeling was
+    if (p.body.padT > 0) b.fly = W.col.data.pads.reduce((a, c) => (dist(c.p as V3, pos) < dist(a.p as V3, pos) ? c : a)).to as V3
+    else if (p.body.ground) b.fly = null
+    if (W.col.data.void && b.fly && !p.body.ground) {
+      ;[mx, mz] = this.land(p, b.fly)
+      btn &= ~BTN.dodge
+    }
     // boven de leegte: terug naar de dichtstbijzijnde vloer sturen
-    if (W.col.data.void && !p.body.ground && (!link || link.k < 3) && p.body.padT <= 0) {
+    if (W.col.data.void && !b.fly && !p.body.ground && (!link || link.k < 3) && p.body.padT <= 0) {
       const g = W.col.g,
         vy = p.body.vel[1],
         k = Math.max(0.25, (vy + Math.sqrt(vy * vy + g)) / g)
@@ -518,6 +543,16 @@ export class Bots {
     const s = Math.sin(b.yaw),
       c = Math.cos(b.yaw)
     p.cmd = { seq: p.cmd.seq + 1, mx: mx * c - mz * s, mz: mx * s + mz * c, yaw: b.yaw, pitch: clamp(b.pitch, -1.4, 1.4), btn, wep }
+  }
+  /** Stuurrichting in de lucht waarmee de landing op het doel uitkomt */
+  land(p: Player, to: V3): [number, number] {
+    const { pos, vel: v } = p.body,
+      g = this.w.col.g,
+      k = (v[1] + Math.sqrt(Math.max(0, v[1] * v[1] + 2 * g * (pos[1] - to[1])))) / g,
+      x = to[0] - pos[0] - v[0] * k,
+      z = to[2] - pos[2] - v[2] * k,
+      l = Math.hypot(x, z)
+    return l > 0.4 ? [x / l, z / l] : [0, 0]
   }
   /** Is er vloer onder de plek waar de speler over k seconden is? */
   under(p: V3, v: V3, k: number) {
