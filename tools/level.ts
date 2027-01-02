@@ -1,5 +1,5 @@
 // Alle maps: één bron voor botsing (spel) en beeld (Blender). Draai: node tools/level.ts
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { Nav } from '../src/sim/bots.ts'
 import { Collider, type Hazard, type LevelData } from '../src/sim/collide.ts'
 type B = LevelData['solids'][0]
@@ -46,6 +46,18 @@ const rail = (cx: number, cz: number, r: number, k: number, n: number, y: number
     o1 = corner(cx, cz, r, k, n),
     L = (p: number[], q: number[], t: number) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
   prism([L(i0, i1, a), L(o0, o1, a), L(o0, o1, b), L(i0, i1, b)], y, y + 1.05, 'rail', { clip: true })
+}
+/** Rond gevaar: straal r om x, z tussen de hoogtes y0 en y1 */
+const rond = (t: Hazard['t'], dps: number, x: number, z: number, r: number, y0: number, y1: number): Hazard => ({
+  b: [x - r, y0, z - r, x + r, y1, z + r].map(v => Math.round(v * 100) / 100),
+  r,
+  dps,
+  t
+})
+/** Gescheurde kabels die in beeld vonken, staan ook echt onder stroom. arena.py schrijft hun uiteinden in lamps.json */
+const kabels = (id: string): Hazard[] => {
+  const L = JSON.parse(readFileSync(new URL('../public/a/' + id + '/lamps.json', import.meta.url), 'utf8')) as { sparks: number[][] }
+  return L.sparks.filter(p => p[1] > 1).map(([x, y, z]) => rond('stroom', 45, x, z, 0.9, y - 0.5, y + 0.6))
 }
 type Def = Omit<LevelData, 'solids' | 'items'> & { items: (string | number)[][] }
 /** Schrijft de map weg, met voor Blender de plekken waar spelers kunnen komen */
@@ -138,6 +150,7 @@ two(18.5, 5, -16.2, 20.5, 6.3, -14.9, 'green')
 two(24, 5, -20.8, 25.4, 6.4, -19.4, 'yellow')
 maak({
   id: 'drydock9',
+  hazards: kabels('drydock9'),
   name: 'Drydock 9',
   killY: -12,
   nav: [-29, 40.5, -20, 20, 19],
@@ -325,6 +338,7 @@ maak({
   killY: -14,
   gravity: 13,
   void: true,
+  hazards: kabels('skyhook'),
   nav: [-37.5, 37.5, -42, 39, 16],
   crane: { box: [-1.7, -0.3, -1.7, 1.7, 0, 1.7], axis: 'y', x0: 0, x1: 9.5, wait: 5, move: 4 },
   pads: [
@@ -453,7 +467,17 @@ two(9, 5, 17.8, 11, 6.4, 19.4, 'green')
 two(22, 5, -16.6, 24, 6.2, -15.4, 'conc')
 const goot: Hazard[] = [
   { b: [-3, -4, -20, 3, -1.1, 20], dps: 70, t: 'lava' },
-  { b: [-3.2, -2, -5, 3.2, 12, 5], dps: 260, t: 'uitbarsting', every: 42, warn: 3, dur: 4 }
+  { b: [-3.2, -2, -5, 3.2, 12, 5], dps: 260, t: 'uitbarsting', every: 42, warn: 3, dur: 4 },
+  // smeltmonden aan de uiteinden van de goot
+  { b: [-1.7, -1.7, -20, 1.7, 2.7, -18.2], dps: 120, t: 'gloed' },
+  { b: [-1.7, -1.7, 18.2, 1.7, 2.7, 20], dps: 120, t: 'gloed' },
+  // gloeiende sleuven in de ovens; dezelfde vlakken als in tools/art/maps/furnace.py
+  ...[-17, 17].flatMap(x =>
+    Array.from({ length: 12 }, (_, k) => k)
+      .filter(k => k % 3 !== 1)
+      .map(k => rond('gloed', 40, x + Math.cos((k * Math.PI) / 6) * 7.6, Math.sin((k * Math.PI) / 6) * 7.6, 0.9, 0.5, 16.6))
+  ),
+  ...kabels('furnace')
 ]
 maak({
   id: 'furnace',
@@ -562,12 +586,22 @@ maak({
   name: 'Hollow Core',
   killY: -8,
   nav: [-18, 18, -18, 18, 15.5],
-  hazards: [1, 3, 5, 7].map(k => {
-    const a = (k * Math.PI) / 4,
-      x = Math.cos(a) * 11.4,
-      z = Math.sin(a) * 11.4
-    return { b: [x - 4.2, -4, z - 4.2, x + 4.2, -1.1, z + 4.2], dps: 35, t: 'slijm' as const }
-  }),
+  hazards: [
+    // koelbaden: ruim genomen, want alles onder de vloer is daar slijm
+    ...[1, 3, 5, 7].map(k => {
+      const q = [1, 1, -1, -1][(k - 1) / 2],
+        u = [1, -1, -1, 1][(k - 1) / 2]
+      return {
+        b: [Math.min(3.4 * u, 14 * u), -4, Math.min(3.4 * q, 14 * q), Math.max(3.4 * u, 14 * u), -1.1, Math.max(3.4 * q, 14 * q)],
+        dps: 35,
+        t: 'slijm' as const
+      }
+    }),
+    // splijtstaven en de ventilator in het dak
+    ...Array.from({ length: 8 }, (_, k) => corner(0, 0, 4.35, k, 8)).map(([x, z]) => rond('straling', 30, x, z, 0.98, 0.7, 12.8)),
+    rond('ventilator', 150, 0, 0, 3.7, 15.2, 16),
+    ...kabels('hollow')
+  ],
   winds: [
     {
       b: [-3.1, 0, -3.1, 3.1, 12.4, 3.1],

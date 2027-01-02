@@ -1,11 +1,13 @@
 // De spelwereld: wapens, schade, spullen en score. Kent geen beeld, geluid of netwerk; meldt alles via events
 import R from './rules.json' with { type: 'json' }
 import { type V3, Rng, add, sub, mul, mad, dot, len, dist, norm, cross, clamp, dirOf } from './math.ts'
-import { Collider, newHit, type LevelData } from './collide.ts'
+import { Collider, newHit, type Hazard, type LevelData } from './collide.ts'
 import { BTN, type Body, type Cmd, HULL, move, newBody } from './move.ts'
 export { R as RULES }
 export type ModeId = keyof typeof R.modes
 export const modeId = (m: unknown): ModeId => (m === 'tdm' ? 'tdm' : 'ffa')
+/** Wat in de map zelf iemand raakte */
+export type Harm = Hazard['t'] | 'lift'
 export type Part = 'head' | 'torso' | 'armL' | 'armR' | 'legL' | 'legR'
 export const PARTS: Part[] = ['head', 'torso', 'armL', 'armR', 'legL', 'legR']
 export type Fire = {
@@ -99,8 +101,8 @@ export type Ev =
   | { e: 'bounce'; id: number; p: V3; v: V3 }
   | { e: 'hover'; id: number; p: V3; n?: V3 }
   | { e: 'boom'; id: number; p: V3; w: number; alt: boolean; n: V3 }
-  | { e: 'hurt'; p: number; by: number; dmg: number; at: V3; dir: V3; part: Part }
-  | { e: 'kill'; p: number; by: number; w: number; part: Part; dir: V3; gib: boolean; parts: Part[]; at: V3 }
+  | { e: 'hurt'; p: number; by: number; dmg: number; at: V3; dir: V3; part: Part; z?: Harm }
+  | { e: 'kill'; p: number; by: number; w: number; part: Part; dir: V3; gib: boolean; parts: Part[]; at: V3; z?: Harm }
   | { e: 'spawn'; p: number; at: V3; yaw: number }
   | { e: 'item'; i: number; p: number }
   | { e: 'itemBack'; i: number }
@@ -308,6 +310,7 @@ export class World {
     if (ev.dodge) this.events.push({ e: 'dodge', p: p.id })
     if (ev.land! > 7) this.events.push({ e: 'land', p: p.id, v: ev.land! })
     if (ev.pad !== undefined) this.events.push({ e: 'pad', p: p.id, i: ev.pad })
+    if (ev.crush && this.ended <= 0 && this.scorch(p, 60, 'lift', true)) return
     if (ev.hook) this.events.push({ e: 'hook', p: p.id, at: ev.hook })
     if (ev.unhook) this.events.push({ e: 'unhook', p: p.id })
     p.hist.push(this.tick, p.body.pos[0], p.body.pos[1], p.body.pos[2])
@@ -352,27 +355,29 @@ export class World {
     p.altHeld = alt
     this.pickup(p)
   }
-  /** Gesmolten metaal, koelvloeistof en uitbarstingen: vijf keer per seconde schade */
+  /** Alles in de map wat gevaarlijk is: vijf keer per seconde schade */
   burn(p: Player): boolean {
     if (this.ended > 0 || p.protect > 0) return false
-    const b = p.body.pos
-    for (const z of this.col.data.hazards!) {
-      const q = z.b
-      if (b[0] < q[0] || b[0] > q[3] || b[1] > q[4] || b[1] + 1.7 < q[1] || b[2] < q[2] || b[2] > q[5]) continue
-      if (this.col.hazard(z, this.time) < 2) continue
-      // wie erin geduwd is, telt voor de duwer; daarom blijft de laatste treffer staan
-      const by = p.hurtT < 4 && p.lastBy >= 0 ? p.lastBy : p.id,
-        dmg = z.dps / 5,
-        ab = Math.min(p.armor, dmg * R.player.armorAbsorb)
-      p.armor -= ab
-      p.health -= dmg - ab
-      this.events.push({ e: 'hurt', p: p.id, by: -1, dmg: Math.round(dmg), at: [b[0], b[1] + 0.3, b[2]], dir: [0, 1, 0], part: 'legL' })
-      if (p.health <= 0) {
-        this.kill(p, by, -2, 'legL', [0, 1, 0], z.t === 'uitbarsting', [])
-        return true
-      }
-    }
+    for (const z of this.col.data.hazards!)
+      if (this.col.inside(z, p.body.pos) && this.col.hazard(z, this.time) === 2)
+        if (this.scorch(p, z.dps / 5, z.t, z.t === 'uitbarsting' || z.t === 'ventilator')) return true
     return false
+  }
+  /** Schade door de map zelf; waar als de speler eraan doodgaat */
+  private scorch(p: Player, dmg: number, z: Harm, gib: boolean): boolean {
+    const b = p.body.pos,
+      high = z === 'ventilator' || z === 'stroom' || z === 'lift',
+      part: Part = high ? 'head' : z === 'gloed' || z === 'straling' ? 'torso' : 'legL',
+      // wie erin geduwd is, telt voor de duwer; daarom blijft de laatste treffer staan
+      by = p.hurtT < 4 && p.lastBy >= 0 ? p.lastBy : p.id,
+      ab = Math.min(p.armor, dmg * R.player.armorAbsorb)
+    p.armor -= ab
+    p.health -= dmg - ab
+    const at: V3 = [b[0], b[1] + (high ? 1.75 : part === 'torso' ? 1.1 : 0.3), b[2]]
+    this.events.push({ e: 'hurt', p: p.id, by: -1, dmg: Math.round(dmg), at, dir: [0, high ? -1 : 1, 0], part, z })
+    if (p.health > 0) return false
+    this.kill(p, by, -2, part, [0, 1, 0], gib, [], z)
+    return true
   }
   best(p: Player) {
     for (const i of WEAPONS.map((_, i) => i).sort((a, b) => (RANK[b] % 9) - (RANK[a] % 9)))
@@ -558,14 +563,14 @@ export class World {
     else if (w === 0 && over > 20 && part !== 'torso') out.add(part)
     return [...out]
   }
-  kill(o: Player, by: number, w: number, part: Part, dir: V3, gib: boolean, parts: Part[]) {
+  kill(o: Player, by: number, w: number, part: Part, dir: V3, gib: boolean, parts: Part[], z?: Harm) {
     o.alive = false
     o.health = Math.min(0, o.health)
     o.deaths++
     o.respawn = R.player.respawn
     o.charge = 0
     o.streak = 0
-    this.events.push({ e: 'kill', p: o.id, by, w, part, dir, gib, parts, at: [...o.body.pos] })
+    this.events.push({ e: 'kill', p: o.id, by, w, part, dir, gib, parts, at: [...o.body.pos], z })
     const k = this.get(by)
     if (!k || k === o) {
       o.score--

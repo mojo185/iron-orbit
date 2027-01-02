@@ -162,6 +162,71 @@ test('Skyhook: lage zwaartekracht, lift brengt je naar boven, vallen is uit', ()
   for (let i = 0; i < 120; i++) w.step()
   assert.ok(!p.alive && p.score === -1)
 })
+test('elk gevaar in elke map doet echt schade, en nergens op een startplek, voorwerp of springplaat', () => {
+  for (const id of ['drydock9', 'skyhook', 'furnace', 'hollow']) {
+    const M = map(id),
+      c = new Collider(M)
+    assert.ok(M.hazards!.length > 3, id)
+    M.hazards!.forEach((z, i) => {
+      // zet iemand op een plek in het gevaar waar een speler past
+      const q = z.b
+      let at: V3 | null = null,
+        best = 1e9
+      for (let y = Math.max(q[1] - 1.5, -1.7); y < q[4] - 0.1; y += 0.2)
+        for (let x = q[0] + 0.05; x < q[3]; x += 0.15)
+          for (let w = q[2] + 0.05; w < q[5]; w += 0.15) {
+            const d = Math.hypot(x - (q[0] + q[3]) / 2, w - (q[2] + q[5]) / 2)
+            if (d < best && c.inside(z, [x, y, w]) && fits([x, y, w], c)) {
+              at = [x, y, w]
+              best = d
+            }
+          }
+      if (!at) return assert.equal(z.t, 'stroom', `${id} ${z.t} ${i} is niet te raken`)
+      const w = new World(M, 1),
+        p = w.addPlayer('a', 0)
+      w.time = z.every ? z.every - 1 : 0
+      for (let k = 0; k < 20; k++) {
+        p.body.pos = [...at]
+        p.body.vel = [0, 0, 0]
+        p.protect = 0
+        w.step()
+      }
+      // kijk naar de treffer en niet naar het leven: bij een levenskit wordt dat meteen aangevuld
+      assert.ok(
+        w.events.some(e => e.e === 'hurt' && e.z === z.t),
+        `${id} ${z.t} ${i} doet niets op ${at}`
+      )
+      if (z.every) return
+      for (const s of [...M.spawns, ...M.pads.map(q => q.p), ...M.items.map(q => q.p)])
+        assert.ok(!c.inside(z, s.slice(0, 3) as V3), `${id} ${z.t} ligt op ${s}`)
+    })
+  }
+})
+test('Hollow Core: in elk koelbad brandt elke hoek', () => {
+  const M = map('hollow'),
+    c = new Collider(M)
+  for (let x = -14; x <= 14; x += 0.5)
+    for (let z = -14; z <= 14; z += 0.5) {
+      const p: V3 = [x, -1.65, z]
+      if (Math.hypot(x, z) > 7 && fits(p, c))
+        assert.ok(
+          M.hazards!.some(h => h.t === 'slijm' && c.inside(h, p)),
+          'droog in het bad op ' + p
+        )
+    }
+})
+test('Skyhook: de zakkende lift doet pijn', () => {
+  const w = new World(map('skyhook'), 1),
+    p = w.addPlayer('a', 0)
+  w.time = 9.5
+  for (let i = 0; i < 60 * 9; i++) {
+    if (w.time < 11) p.body.pos = [0.5, -0.35, 0.3]
+    p.protect = 0
+    w.step()
+  }
+  assert.ok(w.events.some(e => e.e === 'hurt' && e.z === 'lift'))
+  assert.ok(p.health === 40, 'leven ' + p.health)
+})
 test('Skyhook: elke sprong is te halen door alleen rechtdoor te lopen en bij de rand te springen', () => {
   const M = map('skyhook'),
     c = new Collider(M),

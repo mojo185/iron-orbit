@@ -1,8 +1,20 @@
 // Botsing met bolle vormen: één sweep-test voor lopen (doos) en schieten (punt)
 import type { V3 } from './math.ts'
 import { RULES_MOVE } from './rules.ts'
-/** Vloeistof die brandt, of een uitbarsting die met de klok meeloopt (eerst waarschuwing, dan gevaar) */
-export type Hazard = { b: number[]; dps: number; t: 'lava' | 'slijm' | 'uitbarsting'; every?: number; warn?: number; dur?: number }
+/**
+ * Plek die schade doet. Lava en slijm zijn vloeistof; een uitbarsting loopt met de klok mee (eerst waarschuwing, dan gevaar);
+ * gloed is heet metaal, straling een splijtstaaf, stroom een gescheurde kabel. Met r telt alleen een cirkel in het midden van b
+ */
+export type Hazard = {
+  b: number[]
+  r?: number
+  dps: number
+  t: 'lava' | 'slijm' | 'uitbarsting' | 'gloed' | 'straling' | 'ventilator' | 'stroom'
+  every?: number
+  warn?: number
+  dur?: number
+}
+export const LIQUID = (z: Hazard) => z.t === 'lava' || z.t === 'slijm'
 export type LevelData = {
   id: string
   name: string
@@ -132,6 +144,12 @@ export class Collider {
     return this.ax === 1
   }
   /** Stand van een gevaar op tijd t: 0 rust, 1 waarschuwing, 2 gevaarlijk */
+  /** Staat een speler met zijn voeten op p in dit gevaar? m maakt het gebied ruimer */
+  inside(z: Hazard, p: V3, m = 0): boolean {
+    const q = z.b
+    if (p[0] < q[0] - m || p[0] > q[3] + m || p[2] < q[2] - m || p[2] > q[5] + m || p[1] > q[4] || p[1] + 1.7 < q[1]) return false
+    return !z.r || Math.hypot(p[0] - (q[0] + q[3]) / 2, p[2] - (q[2] + q[5]) / 2) < z.r + m
+  }
   hazard(z: Hazard, t: number): 0 | 1 | 2 {
     if (!z.every) return 2
     const u = ((t % z.every) + z.every) % z.every,

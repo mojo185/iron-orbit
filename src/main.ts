@@ -614,8 +614,12 @@ class Game {
         break
       case 'hurt': {
         const hit = w.get(e.p)
-        if (hit?.alive) this.cry(hit, e.dmg >= 30 || (e.part === 'head' && e.dmg >= 15) || hit.health < 30 ? 'pijn' : 'au', e.p === me)
-        if (seen && e.p !== me) st.hit(e.p, e.at, e.dir, e.dmg)
+        if (hit?.alive)
+          this.cry(hit, e.dmg >= 30 || (e.part === 'head' && e.dmg >= 15) || hit.health < 30 ? 'pijn' : 'au', e.p === me, !!e.z)
+        if (seen && e.p !== me) {
+          if (e.z) st.scald(e.at, e.z)
+          else st.hit(e.p, e.at, e.dir, e.dmg)
+        }
         if (e.by === me && e.p !== me) {
           const head = e.part === 'head'
           this.ui.hit(false, head)
@@ -623,7 +627,10 @@ class Game {
         }
         if (e.p === me) {
           st.hurt = Math.min(1, st.hurt + Math.min(0.25, e.dmg / 50) + e.dmg / 70)
-          a.play('hurt', 0.7)
+          a.play('hurt', e.z ? 0.55 : 0.7)
+          if (e.z) a.play(e.z === 'stroom' ? 'shock' : e.z === 'lift' || e.z === 'ventilator' ? 'clang' : 'sear', 0.9)
+          // laag houden: vlak voor de ogen worden vonken grote vlekken
+          if (e.z) st.scald([e.at[0], w.get(me)!.body.pos[1] + 0.25, e.at[2]], e.z)
           this.input.rumble(0.5, 0.6, 120)
           if (e.by !== me && e.by >= 0) this.ui.hurt(wrap(Math.atan2(e.dir[0], e.dir[2]) - this.yaw) * -1)
         }
@@ -635,7 +642,7 @@ class Game {
         if (!o) break
         st.hooks.delete(e.p)
         // wie uiteenspat of zijn hoofd kwijt is, kan niet meer roepen
-        if (!e.gib && !e.parts.includes('head')) this.cry(o, e.w === -1 ? 'val' : 'dood', e.p === me)
+        if (!e.gib && !e.parts.includes('head')) this.cry(o, e.w === -1 && !e.z ? 'val' : 'dood', e.p === me)
         if (seen) {
           st.kill(e.p, e.gib, e.parts, e.dir, e.w, e.w)
           if (e.w >= 0 && S.gore !== 'uit') {
@@ -643,7 +650,7 @@ class Game {
           }
         }
         if (this.demo) break
-        this.ui.feed(w, k, o, e.w, me)
+        this.ui.feed(w, k, o, e.w, me, e.z)
         if (e.by === me && e.p !== me) {
           this.ui.hit(true)
           a.play('kill', 0.8)
@@ -979,13 +986,13 @@ class Game {
   /** Wanneer elk personage weer mag roepen; zo ratelt het niet bij een snel wapen */
   private cryT = new Map<number, number>()
   private breathT = 0
-  cry(p: Player, k: 'au' | 'pijn' | 'dood' | 'val', mine: boolean) {
+  cry(p: Player, k: 'au' | 'pijn' | 'dood' | 'val', mine: boolean, slow = false) {
     const t = performance.now(),
       last = k === 'dood' || k === 'val',
       free = this.cryT.get(p.id) ?? 0
     if (!S.cries || (!last && t < free)) return
-    // gewone kreten niet bij elke treffer, doodskreten altijd
-    this.cryT.set(p.id, t + (last ? 1200 : k === 'pijn' ? 650 : 480) + Math.random() * 350)
+    // gewone kreten niet bij elke treffer, doodskreten altijd; schade van de map komt tot vijf keer per seconde
+    this.cryT.set(p.id, t + (last ? 1200 : slow ? 1000 : k === 'pijn' ? 650 : 480) + Math.random() * 350)
     const [v, rate] = skinOf(p.skin).v,
       vol = (last ? 1 : k === 'pijn' ? 0.85 : 0.65) * (this.demo ? 0.3 : 1)
     this.audio.play(v + k, mine ? vol * 0.8 : vol, mine ? undefined : centerOf(p), rate)

@@ -93,6 +93,12 @@ export class Nav {
         if (a >= 0 && b >= 0) this.links[a].push({ to: b, c: 6 + e[1] * 0.4, k: 4 })
       }
     }
+    // heet metaal en straling: liever eromheen
+    const hot = (col.data.hazards ?? []).filter(z => z.t === 'gloed' || z.t === 'straling')
+    if (hot.length) {
+      const bad = this.n.map(p => hot.some(z => col.inside(z, p, 0.15)))
+      for (const L of this.links) for (const l of L) if (bad[l.to]) l.c += 6
+    }
     for (let i = 0; i < this.n.length; i++)
       for (const l of this.links[i]) for (const q of col.data.pads) if (l.k !== 3 && dist(this.n[l.to], q.p as V3) < 1.7) l.c += 4
   }
