@@ -57,7 +57,7 @@ Elke push naar `main` wordt getest en op GitHub Pages gezet.
 - `src/sim/`: het spel zelf, zonder beeld, geluid of netwerk. Vaste stap van 60 per seconde. Alle getallen staan in `rules.json`, elke map in `level/<naam>.json` (gemaakt door `tools/level.ts`). Dit deel en die bestanden zijn bedoeld om later mee te nemen naar een andere engine, zoals Unreal.
 - `src/net/`: online spelen. Eén speler is de host en rekent alles uit; gasten voorspellen hun eigen beweging en krijgen 30 keer per seconde een compacte stand. Spelers vinden elkaar via openbare Nostr-relays, daarna loopt het verkeer rechtstreeks over WebRTC.
 - `src/render/`: Three.js met eigen shaders.
-- `src/input/`, `src/audio/`, `src/ui/`: besturing, geluid (wordt op het toestel berekend) en schermen.
+- `src/input/`, `src/audio/`, `src/ui/`: besturing, geluid en schermen. Wapengeluiden staan in `public/a/sfx.bin` en worden gemaakt met `python3 tools/audio/make.py` (numpy, scipy en ffmpeg nodig). Geluid gaat in 5.1 naar buiten als het toestel dat kan, anders in stereo; er is ook een stand voor koptelefoons.
 - `tools/`: maakt de arena en de spelbestanden. `tools/art/` draait in Blender en heeft de bronmodellen nodig die niet in deze repository staan. `tools/skins/` maakt een skin uit een tekening met voor-, zij- en achteraanzicht, in deze volgorde: `up`, `mask`, `recon`, `tex`, `rig`, `fin`, `pack.sh`, `tools/pack-models.ts`. In de alfa van de kleurtextuur betekent ongeveer 0,5 lak die de teamkleur krijgt en vanaf 0,8 licht.
   - Een map maken: vorm in `tools/level.ts`, aankleding in `tools/art/maps/<naam>.py`, daarna `arena.py`, `bake_arena.py` (probe, env, lm, dir), `pack.py`, `export_arena.py` en `tools/pack-models.ts`, en tot slot een regel in `src/maps.ts`.
 

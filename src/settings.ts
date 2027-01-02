@@ -17,6 +17,8 @@ export type Settings = {
   volume: number
   music: number
   voice: boolean
+  /** Uitvoer: 5.1 als het toestel dat kan, gewoon stereo, of rondom op een koptelefoon */
+  speakers: 'auto' | 'stereo' | 'kop'
   autofire: boolean
   assist: boolean
   level: number
@@ -58,6 +60,7 @@ const D: Settings = {
   volume: 0.8,
   music: 0.35,
   voice: true,
+  speakers: 'auto',
   autofire: false,
   assist: true,
   level: 1,

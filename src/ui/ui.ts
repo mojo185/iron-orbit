@@ -46,7 +46,7 @@ const side = (t: string): Row => ({
 type Row =
   | { k: 'go'; t: string; f: () => void; v?: string }
   | { k: 'btn'; t: string; f: () => void; v?: string }
-  | { k: 'sm'; t: string; f: () => void; v?: string }
+  | { k: 'sm'; t: string; f: (say: (t: string) => void) => void; v?: string }
   | { k: 'pick'; t: string; o: string[]; i: () => number; s: (i: number) => void }
   | { k: 'range'; t: string; a: number; b: number; d: number; g: () => number; s: (v: number) => void; u?: (v: number) => string }
   | { k: 'text'; t: string; g: () => string; s: (v: string) => void }
@@ -60,6 +60,8 @@ export type MenuActs = {
   share: () => void
   changed: (what: string) => void
   install: (() => void) | null
+  /** Klap uit elke luidspreker; say toont welke */
+  speakers: (say: (t: string) => void) => void
   click: () => void
 }
 
@@ -589,7 +591,9 @@ export class Ui {
         b.innerHTML = `<span>${esc(r.t)}</span>${r.v ? `<span class="val">${esc(r.v)}</span>` : ''}`
         b.onclick = () => {
           this.act.click()
-          r.f()
+          r.f(t => {
+            b.firstElementChild!.textContent = t
+          })
         }
         box.append(b)
         continue
@@ -675,7 +679,8 @@ export class Ui {
         i: () => (g() ? 1 : 0),
         s: i => s(!!i)
       })
-    const Q = ['auto', 'laag', 'midden', 'hoog'] as const,
+    const Sp = ['auto', 'stereo', 'kop'] as const,
+      Q = ['auto', 'laag', 'midden', 'hoog'] as const,
       Go = ['vol', 'beperkt', 'uit'] as const,
       sens = (t: string, k: 'mouse' | 'touch' | 'pad'): Row => ({
         k: 'range',
@@ -810,6 +815,17 @@ export class Ui {
         },
         u: pct
       },
+      {
+        k: 'pick',
+        t: 'Weergave',
+        o: ['Automatisch (5.1)', 'Stereo', 'Koptelefoon rondom'],
+        i: () => Sp.indexOf(S.speakers),
+        s: i => {
+          S.speakers = Sp[i]
+          c('speakers')
+        }
+      },
+      { k: 'sm', t: 'Luidsprekers testen', f: say => this.act.speakers(say) },
       yes(
         'Omroepstem',
         () => S.voice,
@@ -820,7 +836,7 @@ export class Ui {
     ])
     this.rows(this.menu, [{ k: 'go', t: 'Klaar', f: back }])
     this.par(
-      'Bots en geluiden worden op je eigen toestel berekend. Breaker en Relay op basis van MakeHuman, materialen van Poly Haven, lettertype Saira Condensed.'
+      'Voor 5.1 moet je toestel of ontvanger in het systeem op 5.1 staan. Bots worden op je eigen toestel berekend. Breaker en Relay op basis van MakeHuman, materialen van Poly Haven, lettertype Saira Condensed.'
     )
   }
   private padMap(data: string) {

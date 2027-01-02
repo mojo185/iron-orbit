@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { Audio } from './audio/audio.ts'
+import { Audio, type Flyer } from './audio/audio.ts'
 import { type Frame, Input, padLabel } from './input/input.ts'
 import { newCode } from './net/net.ts'
 import { ClientSession, HostSession, type Opts, type Session, sharedNav } from './net/session.ts'
@@ -100,6 +100,9 @@ class Game {
         share: () => this.share(),
         changed: k => this.changed(k),
         install: null,
+        speakers: say => {
+          void this.audio.start().then(() => this.speakerTest(say))
+        },
         click: () => this.audio.play('ui', 0.5)
       },
       this.input
@@ -192,6 +195,9 @@ class Game {
     const M = await A.map(this.map.id, !!this.map.level.crane)
     this.stage.setMap(M, this.map.level, this.map.look, this.col)
     this.stage.gore = S.gore
+    this.audio.clear = (a, b) => this.col.clear(a, b)
+    this.audio.maxFly = coarse ? 4 : 7
+    void this.audio.fetch().catch(() => {})
     this.stage.onSplat = (p, k) => this.audio.play('splat', 0.25 * k, p)
     this.resize()
     this.attract()
@@ -412,6 +418,7 @@ class Game {
     }
     if (k === 'gore') this.stage.gore = S.gore
     if (k === 'volume') this.audio.volume()
+    if (k === 'speakers') this.audio.route()
     if (k === 'skin') this.stage.need([S.skin]).catch(() => {})
     if (k === 'quality') {
       this.stage.q = this.q = quality()
@@ -535,7 +542,13 @@ class Game {
     switch (e.e) {
       case 'shot':
         if (seen) st.shot(e.p, e.p === me && !!this.me?.alive, e.w, e.alt, e.a, e.ends)
-        a.play(e.alt ? (['orb', 'disc', , , 'field'][e.w] ?? WEAPONS[e.w].id) : WEAPONS[e.w].id, (e.p === me ? 0.75 : 1) * quiet, at(e.p))
+        a.play(
+          e.alt ? (['orb', 'disc', , , 'fieldshot', , , , 'wave'][e.w] ?? WEAPONS[e.w].id) : WEAPONS[e.w].id,
+          (e.p === me ? 0.8 : 1) * quiet,
+          at(e.p),
+          e.alt && e.w !== W.static ? 0.92 : 1
+        )
+        if (e.p !== me && e.ends.length && !this.demo) this.whiz(e.a, e.ends[0].p, e.w)
         if (e.p === me)
           this.input.rumble([0.12, 0.7, 0.6, 0.8, 0.15, 0.6, 0.1, 0.5, 1][e.w], 0.4, [45, 110, 110, 110, 45, 110, 60, 110, 260][e.w])
         break
@@ -545,14 +558,14 @@ class Game {
       case 'bounce':
         st.setProj(e.id, e.p, e.v)
         st.fx.sparks(e.p, [0, 1, 0], [1, 0.6, 0.3], 6)
-        a.play('bounce', 0.7 * quiet, e.p)
+        a.play(st.projs.get(e.id)?.kind === K.disc ? 'ric' : 'clunk', Math.min(1, 0.25 + Math.hypot(...e.v) / 18) * quiet, e.p)
         break
       case 'hover':
         st.setProj(e.id, e.p, [0, 0, 0], e.n)
         {
           const k = st.projs.get(e.id)?.kind
           a.play(
-            k === K.field ? 'field' : k === K.crystal ? 'stick' : k === K.hole ? 'hole' : 'charge',
+            k === K.field ? 'field' : k === K.crystal ? 'stick' : k === K.hole ? 'hole' : 'arm',
             (k === K.hole ? 1.2 : 0.5) * quiet,
             e.p
           )
@@ -567,7 +580,8 @@ class Game {
         break
       case 'wave':
         if (seen) st.wave(e.at)
-        a.play('wave', 1.1 * quiet, at(e.p))
+        // het geluid zelf komt al van het schot
+
         break
       case 'warn':
         if (!this.demo) {
@@ -586,11 +600,11 @@ class Game {
       case 'boom':
         if (st.endProj(e.id) === K.field) break
         if (seen) st.boom(e.p, e.n, e.w, e.alt)
-        if (e.w === -2) a.play('bounce', quiet, e.p)
+        if (e.w === -2) a.play('split', quiet, e.p)
         if (e.w === W.cascade) a.play('fizz', 0.5 * quiet, e.p)
         else if (e.w >= 0) {
-          a.play(e.w === W.singularity ? 'implode' : e.w ? 'boom' : 'orb', quiet * (e.w === W.payload && e.alt ? 0.6 : 1), e.p)
-          if (e.w === W.geode) a.play('glass', 0.8 * quiet, e.p)
+          a.play(e.w === W.singularity ? 'implode' : !e.w ? 'orbhit' : e.w === W.payload && e.alt ? 'boomS' : 'boom', quiet, e.p)
+          if (e.w === W.geode) a.play('shatter', 0.8 * quiet, e.p)
           const m = this.me
           if (m && e.w) {
             const d = Math.hypot(e.p[0] - m.body.pos[0], e.p[2] - m.body.pos[2])
@@ -955,8 +969,49 @@ class Game {
       me && me.charge > 0 ? 1 : 0
     )
     st.update(dt, L, self, eye, yaw, pitch, this.demo ? 0 : this.roll, items, fov)
-    this.audio.ear = eye
-    this.audio.yaw = yaw
+    this.audio.frame(eye, yaw, dt ? this.flyers() : [])
+  }
+  /** Wat er door de lucht vliegt of ligt te zoemen, met het geluid dat erbij hoort */
+  flyers(): Flyer[] {
+    const L: Flyer[] = [],
+      q = this.demo ? 0.35 : 1
+    for (const [id, o] of this.stage.projs) {
+      const [k, vol] = ([
+        ['plasma', 0.9],
+        ['saw', 1],
+        ['jet', 1.5],
+        o.hover ? ['idle', 0.6] : ['jet', 1.4],
+        ['plasma', 0.5],
+        o.hover ? ['burn', 1] : ['plasma', 0.9],
+        ['tumble', 0.8],
+        ['tumble', 0.8],
+        ['tumble', 0.5],
+        ['tumble', 0.5],
+        ['plasma', 1]
+      ][o.kind] ?? ['', 0]) as [string, number]
+      // stilliggende granaten, kristallen en het zwarte gat (dat heeft al een eigen geluid) zwijgen
+      if (!k || (o.hover && o.kind !== K.mine && o.kind !== K.field)) continue
+      L.push({ id, k, p: o.p, v: o.v, vol: vol * q })
+    }
+    return L
+  }
+  /** Een schot dat vlak langs je hoofd gaat */
+  whiz(a: V3, b: V3, w: number) {
+    if (w === W.tether || !this.me?.alive) return
+    const e = this.audio.ear,
+      d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+      l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2],
+      t = ((e[0] - a[0]) * d[0] + (e[1] - a[1]) * d[1] + (e[2] - a[2]) * d[2]) / (l || 1)
+    if (t < 0.05 || t > 0.98 || t * Math.sqrt(l) < 4) return
+    const p: V3 = [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t],
+      m = Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2])
+    if (m < 2.5) this.audio.play('whiz', (w === W.static ? 0.6 : 1) * (1 - m / 4), p, w === W.longwave ? 0.7 : 1)
+  }
+  speakerTest(say: (t: string) => void) {
+    const a = this.audio
+    say(a.out === '5.1' ? 'Dit toestel geeft 5.1 door' : a.out === 'kop' ? 'Rondom op koptelefoon' : 'Dit toestel geeft stereo door')
+    setTimeout(() => a.test(say), 1100)
+    setTimeout(() => say('Luidsprekers testen'), 6000)
   }
   private meterT = 0
   private meterS = ''
